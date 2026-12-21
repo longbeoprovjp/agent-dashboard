@@ -9,6 +9,10 @@ five words and nothing else:
     restart         restarts the machine in one minute
     restart-cancel  cancels that restart (or a planned power-off)
     poweroff        switches the machine off in one minute (Arch/CachyOS only: the Precision; Wake-on-LAN starts it)
+    work            what is running that a restart or power-off would cut short (see running_work)
+    restart-force, poweroff-force   the same as restart and poweroff, after the person saw that list and said yes
+
+restart and poweroff refuse while running_work finds something, and say what ({"error": ..., "work": [...]}).
 
 Root work goes through sudo rules for these exact command lines (install-updates.sh), so no password is stored
 anywhere. Standard library only; prints one JSON object.
@@ -35,6 +39,83 @@ SUDO = {
     "restart": ["/usr/sbin/shutdown", "-r", "+1"],
     "restart-cancel": ["/usr/sbin/shutdown", "-c"],
 }
+
+
+# ---------- running work (the same function is in gpu/idle_shutdown.py: keep the two alike) ----------
+GPU_IGNORE = ("ollama",)   # a loaded model isn't work: Ollama unloads it by itself, and a request in flight shows as GPU use
+WORK_CPU_SECONDS = 300     # a program started from a login counts once it has used this much CPU time
+WORK_MAX = 6
+
+
+def _clean(s, n=90):
+    return "".join(c if c.isprintable() else "?" for c in s)[:n]
+
+
+def _cpu_text(sec):
+    return f"{sec / 3600:.1f} h" if sec >= 3600 else f"{sec / 60:.0f} min"
+
+
+def _service(proc, pid):
+    """Is this process part of a systemd service (system or user), rather than started by a person?"""
+    try:
+        return (proc / str(pid) / "cgroup").read_text().strip().rsplit("/", 1)[-1].endswith(".service")
+    except OSError:
+        return False
+
+
+def running_work(proc=Path("/proc"), runner=None, own=None, load=None, cores=None):
+    """What a restart or power-off would cut short, one short line each (empty = nothing found): programs on the GPU
+    (not Ollama), a busy GPU, a high CPU load, and long-running programs started from a login (SSH, setsid, nohup,
+    tmux, cron: they live in a session-*.scope, which no service manager starts again)."""
+    runner = runner or run
+    out, seen = [], set()
+    code, so, _ = runner(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
+                          "--format=csv,noheader,nounits"], 15)
+    for line in so.splitlines() if code == 0 else []:
+        f = [x.strip() for x in line.split(",")]
+        if len(f) < 3 or not f[0].isdigit():
+            continue
+        name = f[1].rsplit("/", 1)[-1]
+        if any(w in name.lower() for w in GPU_IGNORE) or _service(proc, f[0]):
+            continue   # a service (the desktop, ComfyUI, Ollama) starts again by itself; while computing it shows as GPU use
+        seen.add(int(f[0]))
+        out.append(f"on the GPU: {_clean(name)} (pid {f[0]}, {f[2]} MB)")
+    code, so, _ = runner(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], 15)
+    use = max((int(x) for x in so.split() if x.isdigit()), default=0) if code == 0 else 0
+    if use >= 20:
+        out.append(f"GPU {use}% busy")
+    load = os.getloadavg()[0] if load is None else load
+    cores = cores or os.cpu_count() or 1
+    if load >= max(2.0, cores * 0.75):
+        out.append(f"high CPU load ({load:.1f} on {cores} cores)")
+    hz = os.sysconf("SC_CLK_TCK")
+    skip, p = set(), own or os.getpid()
+    while p > 1 and p not in skip:   # this script and the login that started it
+        skip.add(p)
+        try:
+            p = int((proc / str(p) / "stat").read_text().rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    found = []
+    for d in proc.iterdir():
+        if not d.name.isdigit() or int(d.name) in skip or int(d.name) in seen:
+            continue
+        try:
+            cg = (d / "cgroup").read_text()
+            if "/session-" not in cg and "/tmux-spawn-" not in cg:
+                continue
+            f = (d / "stat").read_text().rpartition(")")[2].split()
+            cpu = (int(f[11]) + int(f[12])) / hz
+            if cpu < WORK_CPU_SECONDS:
+                continue
+            args = [a.decode(errors="replace") for a in (d / "cmdline").read_bytes().split(b"\0") if a]
+            if args:
+                args[0] = args[0].rsplit("/", 1)[-1]
+                found.append((cpu, f"{_clean(' '.join(args))} (pid {d.name}, {_cpu_text(cpu)} of CPU)"))
+        except (OSError, ValueError, IndexError):
+            continue
+    out += [t for _, t in sorted(found, reverse=True)]
+    return out[:WORK_MAX] + ([f"and {len(out) - WORK_MAX} more"] if len(out) > WORK_MAX else [])
 
 
 def run(cmd, timeout=60):
@@ -145,12 +226,21 @@ def request(word):
     return "the update helper didn't pick the request up (is agent-update-req.path running?)"
 
 
+FORCE = {"restart-force": "restart", "poweroff-force": "poweroff"}
+
+
 def act(word):
+    force, word = word in FORCE, FORCE.get(word, word)
     busy = unit_prop(UNIT, "ActiveState") in ("activating", "active")
     if word == "poweroff" and not ARCH:
         return {"error": "power off isn't set up on this machine"}
     if busy and word in ("update", "restart", "poweroff"):
         return {"error": "an update is running; wait for it to finish"}
+    if word in ("restart", "poweroff") and not force:
+        work = running_work()
+        if work:
+            n = len(work)
+            return {"error": f"still working: {n} thing{'s' * (n != 1)} running", "work": work}
     if word == "restart-cancel" and not restart_at():
         return {"error": "no restart or power-off is planned"}
     if ARCH:
@@ -171,8 +261,10 @@ def act(word):
 
 def main():
     words = (os.environ.get("SSH_ORIGINAL_COMMAND") or " ".join(sys.argv[1:]) or "status").split()
-    if len(words) != 1 or (words[0] not in ("status", "poweroff") and words[0] not in SUDO):
-        out = {"error": "unknown command; use status, update, restart, restart-cancel or poweroff"}
+    if len(words) != 1 or (words[0] not in ("status", "work", "poweroff") and words[0] not in SUDO and words[0] not in FORCE):
+        out = {"error": "unknown command; use status, work, update, restart, restart-cancel or poweroff"}
+    elif words[0] == "work":
+        out = {"work": running_work()}
     else:
         out = (status_arch() if ARCH else status()) if words[0] == "status" else act(words[0])
     json.dump(out, sys.stdout, separators=(",", ":"))

@@ -140,6 +140,11 @@ svg text { fill:var(--muted); font-size:11px }
   background:var(--card); color:var(--fg); box-shadow:0 1px 1px rgba(0,0,0,.04); cursor:pointer }
 .btns button:hover { border-color:var(--accent); color:var(--accent) }
 .btns button.confirm { background:var(--warn-bg); color:var(--warn); border-color:var(--warn) }
+.workask { flex-basis:100%; margin-top:4px; padding:10px 12px; border:1px solid var(--warn); border-radius:var(--radius);
+  background:var(--warn-bg); font-size:13px }
+.workask b { color:var(--warn) }
+.workask ul { margin:6px 0 8px; padding-left:18px; word-break:break-word }
+.workask .btns button.danger { color:var(--crit); border-color:var(--crit) }
 .btns button:disabled { opacity:.45; cursor:default }
 h2 .btns.all, .banner .btns.all { margin-left:auto; font-weight:400 }
 .hidden-list { margin-top:8px }
@@ -450,9 +455,37 @@ APP_JS = """(function () {
       .then(function (d) {
         var t = box.querySelector("[data-ut]");
         if (d.error) { t.textContent = d.error; t.className = "badge failed"; }
+        return d;
       })
-      .catch(function () {})
-      .then(function () { return updates(box, true); });
+      .catch(function () { return {}; })
+      .then(function (d) { return updates(box, true).then(function () { return d; }, function () { return d; }); });
+  }
+  // Restart / Power off found work running on the machine: show it, and only the person can say "anyway".
+  function askWork(box, action, work) {
+    var old = box.querySelector(".workask");
+    if (old) old.remove();
+    var verb = action === "poweroff" ? "Power off" : "Restart";
+    var ask = document.createElement("div");
+    ask.className = "workask";
+    var head = document.createElement("b");
+    head.textContent = "Still running on " + box.dataset.upd + ":";
+    var list = document.createElement("ul");
+    work.forEach(function (w) { var li = document.createElement("li"); li.textContent = w; list.appendChild(li); });
+    var row = document.createElement("div");
+    row.className = "btns";
+    var go = document.createElement("button");
+    go.textContent = verb + " anyway";
+    go.className = "danger";
+    var keep = document.createElement("button");
+    keep.textContent = "Keep it on";
+    go.addEventListener("click", function () {
+      go.disabled = keep.disabled = true;
+      send(box, action + "-force").then(function () { ask.remove(); });
+    });
+    keep.addEventListener("click", function () { ask.remove(); });
+    row.appendChild(go); row.appendChild(keep);
+    ask.appendChild(head); ask.appendChild(list); ask.appendChild(row);
+    box.appendChild(ask);
   }
   // Restart asks for a second click within 5 seconds.
   function confirmed(button, label) {
@@ -470,7 +503,11 @@ APP_JS = """(function () {
         if (b.dataset.act === "restart" && !confirmed(b, "Restart " + box.dataset.upd + "?")) return;
         if (b.dataset.act === "poweroff" && !confirmed(b, "Switch " + box.dataset.upd + " off?")) return;
         b.disabled = true;
-        send(box, b.dataset.act).then(function () { reset(b, plain); });
+        var action = b.dataset.act;
+        send(box, action).then(function (d) {
+          reset(b, plain);
+          if (d && Array.isArray(d.work) && d.work.length && (action === "restart" || action === "poweroff")) askWork(box, action, d.work);
+        });
       });
     });
     updates(box);

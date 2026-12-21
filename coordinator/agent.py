@@ -179,17 +179,23 @@ def wake(cfg, name):
     return ok, msg
 
 
-POWER_WORDS = ("status", "on", "soft")
+POWER_WORDS = ("status", "on", "soft", "soft-force")
 
 
-def power(cfg, name, action="status", source="command line"):
+def power(cfg, name, action="status", source="command line", checked=False):
     """IPMI power through the always-on machine in config.json's "power_via" (backupbox): its facts.py asks the BMC with
     an operator-only account, and only for machines in its own facts.json. "on" and "soft" (a clean shutdown: a press
-    of the power button) are recorded as "power" runs."""
+    of the power button) are recorded as "power" runs. "soft" first asks the machine what is running (work_on) and
+    refuses while something is; "soft-force" switches it off anyway, after a person saw that list."""
     by_name = {m["name"]: m for m in cfg["machines"]}
     m = by_name.get(name)
     if action not in POWER_WORDS:
         return {"error": f"unknown power action {action!r}"}
+    if action == "soft" and not checked and m:
+        busy = work_on(cfg, m)
+        if busy:
+            return busy
+    action = "soft" if action == "soft-force" else action
     if not m or not m.get("power_via"):
         return {"error": f"{name}: not a machine with power_via in config.json"}
     via = by_name.get(m["power_via"])
@@ -247,7 +253,28 @@ def collect_or_power(m, cfg):
     return f, err
 
 
-UPDATE_WORDS = ("status", "update", "restart", "restart-cancel", "poweroff")
+UPDATE_WORDS = ("status", "update", "restart", "restart-cancel", "poweroff", "restart-force", "poweroff-force")
+
+
+def _work_lines(raw):
+    """A machine's running_work list, made safe to show: strings only, printable, short, at most 7."""
+    return ["".join(c if c.isprintable() else "?" for c in str(x))[:120] for x in (raw if isinstance(raw, list) else [])][:7]
+
+
+def work_on(cfg, m):
+    """None when nothing is running on this machine that a restart or power-off would cut short; else the error to show,
+    with the list under "work". Asked through update_ctl.py's "work" word, so only machines with "updates" can say;
+    when it can't be asked (an older update_ctl.py, no answer), that is said, so a person decides instead of a guess."""
+    if not m.get("updates"):
+        return None
+    r = control(cfg, m["name"], "work")
+    if "error" in r:
+        why = "".join(c if c.isprintable() else "?" for c in str(r["error"]))[:120]
+        return {"error": f"couldn't check what is running on {m['name']}", "work": [f"couldn't check: {why}"]}
+    work = _work_lines(r.get("work"))
+    if not work:
+        return None
+    return {"error": f"still working: {len(work)} thing{'s' * (len(work) != 1)} running", "work": work}
 
 
 def lan_answers(machine):
@@ -332,14 +359,18 @@ def control(cfg, name, word, source="command line"):
     address, e.g. 127.0.0.1 for the coordinator itself (the dashboard runs without the right to use sudo, so its
     own machine is reached over SSH too). Everything but status is recorded as an "updates" run."""
     m = next((m for m in cfg["machines"] if m["name"] == name), None)
-    if word not in UPDATE_WORDS:
+    if word not in UPDATE_WORDS and word != "work":
         return {"error": f"unknown action {word!r}"}
-    if word == "poweroff" and m and m.get("power_via"):
+    if word in ("poweroff", "poweroff-force") and m and m.get("power_via"):
         # A machine with a BMC (the Supermicro): IPMI "soft" through backupbox, a press of the power button, so Debian
-        # shuts down cleanly. Not while it's installing updates.
+        # shuts down cleanly. Not while it's installing updates, and not while work runs unless the person said so.
         if m.get("updates") and control(cfg, name, "status").get("running"):
             return {"error": f"{name} is installing updates; switch it off once they're done"}
-        out = power(cfg, name, "soft", source=source)
+        if word == "poweroff":
+            busy = work_on(cfg, m)
+            if busy:
+                return busy
+        out = power(cfg, name, "soft", source=source, checked=True)
         if "error" in out:
             return out
         return {"done": "poweroff", "restart_at": None} if out.get("sent") else {"error": f"{name} is already off"}
@@ -349,19 +380,21 @@ def control(cfg, name, word, source="command line"):
     target = {"ssh": u["ssh"], "jump": u.get("jump")} if u.get("ssh") else m
     stdin = None
     if m.get("tailcat"):   # no SSH there: the same words through tailcat (gpu/facts-tc.sh), status as update-status
-        if word == "status" and not lan_answers(m):
+        if word in ("status", "work") and not lan_answers(m):
             return {"error": "switched off (no answer on the LAN)"}
         cmd = tailcat_command(m, cfg)
-        stdin = ("update-status" if word == "status" else word) + "\n"
+        stdin = {"status": "update-status", "work": "update-work"}.get(word, word) + "\n"
     elif not target.get("ssh"):
         return {"error": f"{name}: give \"updates\": {{\"ssh\": \"user@127.0.0.1\"}} for the coordinator itself"}
     else:
         cmd = ssh_command(target, cfg, cfg.get("ssh", {}).get("update_key", "~/.ssh/agent_update")) + [target["ssh"], word]
-    rec, st = (Recorder("updates"), start()) if word != "status" else (None, None)
+    rec, st = (Recorder("updates"), start()) if word not in ("status", "work") else (None, None)
     try:
         p = run(cmd, m, capture_output=True, text=True, timeout=60, input=stdin)
         if p.returncode == 0:
             out = json.loads(p.stdout)
+            if isinstance(out, dict) and "work" in out:   # shown on the page: from the machine, so cleaned first
+                out["work"] = _work_lines(out["work"])
         elif "System is going down" in p.stderr:   # pam_nologin: a restart is planned on it or on the hop
             via = (target.get("jump") or "").rpartition("@")[2]
             out = {"error": f"can't log in: {'the hop through ' + via if via else name} is restarting; try again once it's back"}
@@ -373,7 +406,8 @@ def control(cfg, name, word, source="command line"):
         ok = "error" not in out
         rec.step("action", name, ok, st, input={"action": word, "from": source}, output=out)
         what = {"update": "started updating", "restart": "planned a restart of", "restart-cancel": "cancelled the restart of",
-                "poweroff": "planned a power-off of"}[word]
+                "poweroff": "planned a power-off of", "restart-force": "planned a restart (work still running) of",
+                "poweroff-force": "planned a power-off (work still running) of"}[word]
         rec.finish("done" if ok else "failed", f"{what} {name}" if ok else f"{word} {name} failed: {out['error']}", None)
     return out
 

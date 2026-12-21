@@ -72,26 +72,44 @@ class PowerOffButtonTest(unittest.TestCase):
 
     def setUp(self):
         self.calls, self.old = [], (agent.power, agent.collect)
-        self.updating = False
-        agent.power = lambda cfg, name, action, source="": self.calls.append((name, action)) or \
+        self.updating, self.work = False, {"work": []}
+        agent.power = lambda cfg, name, action, source="", checked=False: self.calls.append((name, action)) or \
             {"machine": name, "power": "on", "sent": "soft"}
         agent.collect = None
 
     def tearDown(self):
         agent.power, agent.collect = self.old
 
-    def test_soft_through_power(self):
+    def fake_control(self):
         real_control = agent.control
         agent.control = lambda cfg, name, word, source="": {"running": self.updating} if word == "status" else \
-            real_control(cfg, name, word, source)
-        try:
-            self.assertEqual(agent.control(self.cfg, "supermicro", "poweroff"), {"done": "poweroff", "restart_at": None})
-            self.assertEqual(self.calls, [("supermicro", "soft")])
-            self.updating = True
-            self.assertIn("error", agent.control(self.cfg, "supermicro", "poweroff"))
-            self.assertEqual(len(self.calls), 1)   # not while installing updates
-        finally:
-            agent.control = real_control
+            self.work if word == "work" else real_control(cfg, name, word, source)
+        self.addCleanup(setattr, agent, "control", real_control)
+
+    def test_soft_through_power(self):
+        self.fake_control()
+        self.assertEqual(agent.control(self.cfg, "supermicro", "poweroff"), {"done": "poweroff", "restart_at": None})
+        self.assertEqual(self.calls, [("supermicro", "soft")])
+        self.updating = True
+        self.assertIn("error", agent.control(self.cfg, "supermicro", "poweroff"))
+        self.assertEqual(len(self.calls), 1)   # not while installing updates
+
+    def test_running_work_asks_first(self):
+        self.fake_control()
+        self.work = {"work": ["on the GPU: python3 (pid 42, 9000 MB)", "\x1b[31mtrain.py\x07 (pid 43, 2.0 h of CPU)"]}
+        out = agent.control(self.cfg, "supermicro", "poweroff")
+        self.assertEqual(out["error"], "still working: 2 things running")
+        self.assertEqual(out["work"][1], "?[31mtrain.py? (pid 43, 2.0 h of CPU)")   # escape codes from the machine made harmless
+        self.assertEqual(self.calls, [])
+        self.assertEqual(agent.control(self.cfg, "supermicro", "poweroff-force"), {"done": "poweroff", "restart_at": None})
+        self.assertEqual(self.calls, [("supermicro", "soft")])   # after the person said yes
+
+    def test_cant_check_is_not_idle(self):
+        self.fake_control()
+        self.work = {"error": "unknown command; use status, update, restart, restart-cancel or poweroff"}   # older update_ctl.py
+        out = agent.control(self.cfg, "supermicro", "poweroff")
+        self.assertEqual(out["error"], "couldn't check what is running on supermicro")
+        self.assertEqual(self.calls, [])
 
     def test_button_shown(self):
         self.assertIn('data-act="poweroff"', dashboard.update_block(self.cfg["machines"][0]))
