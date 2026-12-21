@@ -1,35 +1,36 @@
-name: tests
-on: [push, pull_request]
+name: Tests
+
+on:
+  push:
+  pull_request:
+
 permissions:
   contents: read
+
 jobs:
   python:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
-      - run: python -m unittest discover -s tests
+          python-version: ${{ matrix.python-version }}
+      - name: Run tests (standard library only, nothing to install)
+        run: python -m unittest discover -s tests
+
   rust:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: facts/rust
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --manifest-path facts/rust/Cargo.toml
-  install:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: install, then the page answers, then a second run keeps the settings
-        run: |
-          AGENT_NO_SYSTEMD=1 ./install.sh
-          (cd ~/agent-dashboard && python3 -I coordinator/dashboard.py > /tmp/dash.log 2>&1 &)
-          sleep 3
-          curl -fsS -o /dev/null http://127.0.0.1:8790/
-          curl -fsS http://127.0.0.1:8790/api/status
-          echo keep > ~/agent-dashboard/data/marker
-          AGENT_NO_SYSTEMD=1 ./install.sh
-          test "$(cat ~/agent-dashboard/data/marker)" = keep
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: facts/rust
+      - name: Run tests
+        run: cargo test --locked

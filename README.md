@@ -1,5 +1,7 @@
 # Agent Dashboard
 
+[![Tests](https://github.com/longbeoprovjp/agent-dashboard/actions/workflows/tests.yml/badge.svg)](https://github.com/longbeoprovjp/agent-dashboard/actions/workflows/tests.yml)
+
 A small monitoring and control panel for a home lab: one coordinator machine checks every other machine each
 morning, sends a phone alert when something new breaks, and gives you one page with the state of everything:
 machines, containers, disks, drive health, backups, certificates, updates and security. It runs on Python's standard
