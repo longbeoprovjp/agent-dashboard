@@ -78,6 +78,24 @@ class RunningWorkTest(unittest.TestCase):
         self.assertEqual(self.work(update_ctl, gpu(apps, "87")),
                          ["on the GPU: python3 (pid 100, 9000 MB)", "GPU 87% busy"])   # pid 100 listed once
 
+    def test_remote_shell_jobs_count(self):
+        """precision-ssh runs commands under tailcat-cmd.service: a job there is a person's, on the GPU or not."""
+        shell = "/system.slice/tailcat-cmd.service"
+        self.proc.add(400, ["python3", "widar.py"], shell, cpu=90)
+        self.proc.add(401, ["python3", "gpu_test.py"], shell, cpu=3)
+        out = self.work(update_ctl, gpu("401, python3, 2048\n"))
+        self.assertIn("on the GPU: python3 (pid 401, 2048 MB)", out)
+        self.assertIn("python3 widar.py (pid 400, 2 min of CPU)", out)
+
+    def test_desktop_login_isnt_work(self):
+        self.proc.add(1193, ["/usr/bin/gnome-shell"], "/user.slice/user-1000.slice/session-3.scope", cpu=600)
+
+        def runner(cmd, timeout=60):
+            if cmd[:2] == ["loginctl", "show-session"]:
+                return 0, "wayland\n" if cmd[2] == "3" else "tty\n", ""
+            return -1, "", "nvidia-smi: not installed"
+        self.assertEqual(self.work(update_ctl, runner), ["python3 run_all.sh --all (pid 100, 2.0 h of CPU)"])
+
     def test_high_load(self):
         self.assertIn("high CPU load (7.0 on 8 cores)", self.work(update_ctl, load=7.0))
         self.assertNotIn("high CPU load (1.9 on 2 cores)", self.work(update_ctl, load=1.9, cores=2))

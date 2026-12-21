@@ -43,7 +43,9 @@ SUDO = {
 
 # ---------- running work (the same function is in gpu/idle_shutdown.py: keep the two alike) ----------
 GPU_IGNORE = ("ollama",)   # a loaded model isn't work: Ollama unloads it by itself, and a request in flight shows as GPU use
-WORK_CPU_SECONDS = 300     # a program started from a login counts once it has used this much CPU time
+WORK_CPU_SECONDS = 60      # a program started from a login counts once it has used this much CPU time
+# Services that run what a person sends them (the Precision's remote shell): what runs under them is a person's work
+SHELL_UNITS = ("tailcat-cmd.service", "sshd.service", "ssh.service")
 WORK_MAX = 6
 
 
@@ -55,12 +57,21 @@ def _cpu_text(sec):
     return f"{sec / 3600:.1f} h" if sec >= 3600 else f"{sec / 60:.0f} min"
 
 
-def _service(proc, pid):
-    """Is this process part of a systemd service (system or user), rather than started by a person?"""
+def _unit(proc, pid):
     try:
-        return (proc / str(pid) / "cgroup").read_text().strip().rsplit("/", 1)[-1].endswith(".service")
+        return (proc / str(pid) / "cgroup").read_text().strip().rsplit("/", 1)[-1]
     except OSError:
-        return False
+        return ""
+
+
+def _by_person(unit):
+    """Started by a person: a login (session-*.scope, tmux), a desktop app (*.scope) or a remote shell service."""
+    return unit.endswith(".scope") or unit in SHELL_UNITS
+
+
+def _service(proc, pid):
+    """Part of a systemd service (system or user) that starts by itself, rather than started by a person?"""
+    return not _by_person(_unit(proc, pid)) and _unit(proc, pid).endswith(".service")
 
 
 def running_work(proc=Path("/proc"), runner=None, own=None, load=None, cores=None):
@@ -96,13 +107,22 @@ def running_work(proc=Path("/proc"), runner=None, own=None, load=None, cores=Non
             p = int((proc / str(p) / "stat").read_text().rpartition(")")[2].split()[1])
         except (OSError, ValueError, IndexError):
             break
+    graphical = {}
+
+    def desktop(unit):   # a local desktop login (gdm, sddm): its shell and helpers aren't work
+        sid = unit[len("session-"):-len(".scope")] if unit.startswith("session-") else ""
+        if sid and sid not in graphical:
+            code, so, _ = runner(["loginctl", "show-session", sid, "-p", "Type", "--value"], 10)
+            graphical[sid] = code == 0 and so.strip() in ("x11", "wayland", "mir")
+        return graphical.get(sid, False)
+
     found = []
     for d in proc.iterdir():
         if not d.name.isdigit() or int(d.name) in skip or int(d.name) in seen:
             continue
         try:
-            cg = (d / "cgroup").read_text()
-            if "/session-" not in cg and "/tmux-spawn-" not in cg:
+            unit = _unit(proc, d.name)
+            if not (unit.startswith(("session-", "tmux-spawn-")) or unit in SHELL_UNITS) or desktop(unit):
                 continue
             f = (d / "stat").read_text().rpartition(")")[2].split()
             cpu = (int(f[11]) + int(f[12])) / hz
