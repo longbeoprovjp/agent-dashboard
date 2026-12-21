@@ -49,14 +49,13 @@ def page_machines(cfg):
         opts = [st.FLAG_TEXT[k][0] for k in st.FLAGS if m[k]] + m["fixed"]
         rows.append(f'<tr><td><b>{esc(m["name"])}</b><div class="sub">{esc(m["how"])}</div></td>'
                     f'<td>{" ".join(f"<span class=badge>{esc(o)}</span>" for o in opts) or "<span class=sub>—</span>"}</td>'
-                    f'<td class="sub">{esc(", ".join(l.get("name", "") for l in m["links"])) or "—"}</td>'
                     f'<td class="act"><button class="sbtn" data-edit-m="{esc(m["name"])}">Edit</button></td></tr>')
     add = (f'<button class="sbtn primary" data-add-m>{icon("plus")}Add machine</button>' if can_invite(cfg) else
            f'<button class="sbtn" disabled title="The dashboard listens on 127.0.0.1 only: set dashboard.listen to its '
            f'Tailscale address first">{icon("plus")}Add machine</button>')
     return (head("Machines", "What the daily check watches. Power, wake and how a machine is reached are set up on "
                  "the machines themselves, so those stay in config.json.", add)
-            + '<table class="slist"><thead><tr><th>Machine</th><th>Options</th><th>Links</th><th></th></tr></thead>'
+            + '<table class="slist"><thead><tr><th>Machine</th><th>Options</th><th></th></tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table>')
 
 
@@ -411,11 +410,6 @@ SETTINGS_JS = r"""(function () {
     };
   }
 
-  function linkRow(l) {
-    return '<div class="lrow" data-link><input name="lname" maxlength="40" placeholder="Cockpit" value="' + esc(l.name || "") +
-      '" aria-label="Link name"><input name="lurl" maxlength="500" placeholder="https://machine:9090" value="' + esc(l.url || "") +
-      '" aria-label="Link address"><button type="button" class="sbtn ghost" data-ldel aria-label="Remove link">✕</button></div>';
-  }
   function machinePanel(name) {
     var m = data.machines.filter(function (x) { return x.name === name; })[0];
     if (!m) return;
@@ -435,13 +429,10 @@ SETTINGS_JS = r"""(function () {
     openPanel(m.name,
       '<div class="sub">' + esc(m.how) + (m.fixed.length ? " · " + esc(m.fixed.join(" · ")) : "") + "</div>" +
       "<div>" + flags + "</div>" + lists +
-      '<div class="f">Links on its card<div data-links>' + m.links.map(linkRow).join("") +
-      '</div><button type="button" class="sbtn" data-ladd style="align-self:flex-start">+ Add link</button></div>' +
       '<label class="f">Name<input name="newname" maxlength="31" value="' + esc(m.name) + '"' + (m.locked || m.local ? " disabled" : "") + "></label>" +
       '<div class="dzone">' + end + "</div>",
       function (msg, button) {
-        var b = q(".pbody", panel), o = { links: qa("[data-link]", b).map(function (r) {
-          return { name: q("[name=lname]", r).value, url: q("[name=lurl]", r).value }; }).filter(function (l) { return l.name || l.url; }) };
+        var b = q(".pbody", panel), o = {};
         Object.keys(data.flags).forEach(function (k) { o[k] = q("[name=" + k + "]", b).checked; });
         Object.keys(data.lists).forEach(function (k) {
           o[k] = q("[name=" + k + "]", b).value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); });
@@ -523,8 +514,6 @@ SETTINGS_JS = r"""(function () {
     if (chip) { chip.setAttribute("aria-pressed", chip.getAttribute("aria-pressed") !== "true"); dirty = true; return; }
     var fchip = t.closest("[data-form] .chip");
     if (fchip) { fchip.setAttribute("aria-pressed", fchip.getAttribute("aria-pressed") !== "true"); showBar(); return; }
-    if (t.closest("[data-ladd]")) { q("[data-links]", panel).insertAdjacentHTML("beforeend", linkRow({})); dirty = true; return; }
-    if (t.closest("[data-ldel]")) { t.closest("[data-link]").remove(); dirty = true; return; }
     var ps = t.closest("[data-psave]");
     if (ps && onSave) {
       onSave(q(".pfoot .msg", panel), ps).then(function (j) { if (j) { closePanel(true); toast("Saved"); reloadSoon(); } });

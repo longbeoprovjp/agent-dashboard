@@ -25,12 +25,11 @@ import agent  # noqa: E402
 
 CONFIG = {
     "machines": [
-        {"name": "atlas", "local": True, "links": [{"name": "Cockpit", "url": "https://atlas.example:9090"}]},
+        {"name": "atlas", "local": True},
         {"name": "vault", "ssh": "agent@192.0.2.11", "expect_stopped": ["spare-*"]},
         {"name": "media", "ssh": "agent@192.0.2.12"},
         {"name": "relay", "ssh": "agent@198.51.100.7", "security": {"allowed_ssh_from": ["192.0.2.0/24"]}},
-        {"name": "gpu-box", "ssh": "agent@192.0.2.20", "power_via": "vault", "on_demand": True,
-         "links": [{"name": "BMC", "url": "https://192.0.2.21"}]},
+        {"name": "gpu-box", "ssh": "agent@192.0.2.20", "power_via": "vault", "on_demand": True},
         {"name": "laptop", "ssh": "agent@192.0.2.30", "on_demand": True},
     ],
     "urls": [{"name": n, "url": f"https://{h}.example/", "machine": h} for n, h in
@@ -43,6 +42,8 @@ CONFIG = {
          "about": "Answers from the GPU box once it is switched on."},
         {"name": "Recipes", "url": "https://atlas.example:9000/", "machines": ["atlas"]},
         {"name": "Git", "url": "https://media.example:3000/", "machines": ["media"], "about": "Private copy of every repo."},
+        {"name": "Cockpit", "url": "https://atlas.example:9090/", "machines": ["atlas"], "about": "Logs, services and VMs."},
+        {"name": "GPU box BMC", "url": "https://192.0.2.21/", "machines": ["gpu-box"], "about": "Remote console and power."},
     ],
     "backup_schedules": {"Photos (weekly)": "Sun 02:15", "Files (weekly)": "Sun 02:45", "Restore test": "Sun 10:00"},
     "model": None,

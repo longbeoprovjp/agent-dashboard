@@ -54,7 +54,7 @@ from dash_live import (  # noqa: E402
     updates_summary,
 )
 from dash_pages import (  # noqa: E402
-    ai_link, details_page, history_page, links_block, model_card, models_page, run_page, running_now, set_hidden,
+    ai_link, details_page, history_page, model_card, models_page, run_page, running_now, set_hidden,
     shortcuts_page, status_summary, summary_page, unload_text, update_block, worker_stats,
     worker_tasks,
 )

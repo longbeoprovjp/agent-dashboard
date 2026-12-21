@@ -96,18 +96,16 @@ class ShortcutsTest(Base):
 class MachineTest(Base):
     def test_options_set_and_cleared(self):
         code, out = self.post(what="machine", machine="box", options={
-            "on_demand": True, "ai": "yes", "expect_stopped": ["spare-*", " ", "spare-*"], "no_internet": [],
-            "links": [{"name": "BMC", "url": "https://10.0.0.9"}]})
+            "on_demand": True, "ai": "yes", "expect_stopped": ["spare-*", " ", "spare-*"], "no_internet": []})
         self.assertEqual(code, 200, out)
         box = self.now()["machines"][3]
         self.assertEqual(box, {"name": "box", "ssh": "alice@100.64.0.4", "on_demand": True,
-                               "expect_stopped": ["spare-*"], "links": [{"name": "BMC", "url": "https://10.0.0.9"}]})
+                               "expect_stopped": ["spare-*"]})
         self.post(what="machine", machine="box", options={})
         self.assertEqual(self.now()["machines"][3], {"name": "box", "ssh": "alice@100.64.0.4"})
 
     def test_bad_options(self):
-        for opts in ({"expect_stopped": ["a;rm"]}, {"links": [{"name": "x", "url": "ftp://x"}]},
-                     {"links": [{"name": "x", "url": "https://x"}] * 11}):
+        for opts in ({"expect_stopped": ["a;rm"]}, {"expect_stopped": ["x"] * 31}):
             self.assertEqual(self.post(what="machine", machine="box", options=opts)[0], 400, opts)
         self.assertEqual(self.post(what="machine", machine="ghost", options={})[0], 400)
 

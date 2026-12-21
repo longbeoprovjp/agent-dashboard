@@ -140,17 +140,6 @@ def update_block(m):
             + '<button data-act="restart-cancel" hidden>Cancel restart</button></div></div>')
 
 
-def links_block(m):
-    """Shortcuts on a machine's card, from config.json: "links": [{"name": "Cockpit", "url": "https://..."}].
-    Only http(s) addresses; they open in a new tab."""
-    links = [l for l in m.get("links") or [] if str(l.get("url", "")).startswith(("https://", "http://"))]
-    if not links:
-        return ""
-    return ('<div class="links small">' + " · ".join(
-        f'<a href="{esc(l["url"])}" target="_blank" rel="noopener noreferrer">{esc(l.get("name") or l["url"])} ↗</a>'
-        for l in links) + "</div>")
-
-
 def power_block(m):
     """Power on button for an on-demand machine (power_via in config.json); shown by app.js while it's off."""
     if not m.get("power_via") and not m.get("wake_via"):
@@ -180,7 +169,7 @@ def model_card(m, t):
     """One GPU machine on the Models tab: GPU, VRAM, loaded and installed models, tokens."""
     name = m["name"]
     head = (f'<div class="head">{icon("cpu")}<b>{esc(name)}</b><span class="badge" data-up>…</span></div>'
-            f'{links_block(m)}')
+            f'')
     if not t.get("ai"):
         msg = ("switched off: Power on below, or a worker task with --wake" if m.get("power_via") else
                "switched off: it's only on when someone uses it") if t.get("off") else \
@@ -398,7 +387,7 @@ def machine_carousel(con, cfg, runs, notes=None):
         cards.append(f'<article class="card machine mcard" data-m="{esc(name)}">'
                      f'<div class="who"><div class="head">{icon("server")}<b>{esc(name)}</b><span class="badge" data-up>…</span></div>'
                      f'<div class="muted small" data-os>{esc(short_os(last.get("os")) or "no readings yet")}</div>'
-                     f'{plan_block((notes or {}).get(name, []))}{links_block(m)}</div>'
+                     f'{plan_block((notes or {}).get(name, []))}</div>'
                      f'<div class="meters small">{meters}</div><div class="act">{update_block(m)}{power_block(m)}</div>'
                      f'<details class="mmore"><summary>Details</summary>{spec}</details></article>')
     # every machine at once (a grid; the list view is the same cards, one row each)
@@ -424,7 +413,7 @@ def machine_cards(con, cfg, runs, notes=None):
         if not last and not m.get("on_demand"):
             cards.append(f'<div class="card machine" data-m="{esc(name)}"><div class="head">{icon("server")}'
                          f'<b>{esc(name)}</b><span class="badge" data-up>…</span></div>'
-                         f'<div class="muted small">no readings yet</div>{links_block(m)}{power_block(m)}</div>')
+                         f'<div class="muted small">no readings yet</div>{power_block(m)}</div>')
             continue
         # A machine that's only on when someone uses it is often off at the daily check: show the card anyway, empty,
         # so the live numbers (every minute while it's on) have somewhere to go.
@@ -436,7 +425,7 @@ def machine_cards(con, cfg, runs, notes=None):
                      f'<span class="badge{" up" if not sub else ""}" data-up>{"up" if not sub else "…"}</span></div>'
                      f'<div class="muted small" data-k="sub">{esc(sub or last.get("sub"))}</div>'
                      f'{plan_block((notes or {}).get(name, []))}'
-                     f'{links_block(m)}{machine_spec(m, last, sub)}{ai_link(last)}{reboot}{power_block(m)}</div>')
+                     f'{machine_spec(m, last, sub)}{ai_link(last)}{reboot}{power_block(m)}</div>')
     return '<div class="grid machines">' + "".join(cards) + "</div>"
 
 

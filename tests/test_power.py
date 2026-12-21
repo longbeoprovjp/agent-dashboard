@@ -167,13 +167,6 @@ class DashboardTileTest(unittest.TestCase):
         self.assertIn("Models", dashboard.ai_link(a))
         self.assertEqual(dashboard.ai_numbers(None), {})
 
-    def test_links_only_http(self):
-        html = dashboard.links_block({"links": [{"name": "Cockpit", "url": "https://sm.example.ts.net"},
-                                                {"name": "bad", "url": "javascript:alert(1)"}]})
-        self.assertIn('href="https://sm.example.ts.net"', html)
-        self.assertNotIn("javascript", html)
-        self.assertEqual(dashboard.links_block({}), "")
-
 
 if __name__ == "__main__":
     unittest.main()

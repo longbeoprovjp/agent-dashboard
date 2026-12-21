@@ -74,7 +74,7 @@ every day.
 - **Room:** a chat-like page where the checks post their summaries and `@machine` questions go to that machine's model.
 - **Shortcuts:** one card per app with the state of the machines it runs on.
 - **Settings tab:** a menu of pages with Add and Edit in a side panel: shortcuts (drag to reorder), each machine's
-  options and links, rename or remove a machine (refused while other machines depend on it), and adding a machine with
+  options, rename or remove a machine (refused while other machines depend on it), and adding a machine with
   a one-time invite. Also the check limits, phone alert options (warnings too, quiet hours that hold alerts until
   morning), weekly backup times, the Board's columns, Room models and reports, the dashboard's name and which tabs
   show. The Shortcuts and Summary tabs have an Edit button that opens the same panel from the cards. Each save checks

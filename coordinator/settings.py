@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 KEEP_BACKUPS = 30
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")        # the same rule as agent.py invite
-MAX_SHORTCUTS, MAX_LINKS, MAX_PATTERNS = 40, 10, 30
+MAX_SHORTCUTS, MAX_PATTERNS = 40, 30
 FLAGS = {   # machine options shown as checkboxes: key -> what the page says
     "on_demand": "Switched on only when needed: off or unreachable is normal, not an alert",
     "no_docker": "No Docker on this machine",
@@ -164,7 +164,7 @@ def clean_shortcuts(raw, names):
 
 
 def clean_machine(raw):
-    """The editable options of one machine: {flag: bool, list: [str], links: [{name, url}]}."""
+    """The editable options of one machine: {flag: bool, list: [str]}. Links to its apps are Shortcuts, not machine options."""
     if not isinstance(raw, dict):
         raise SettingsError("bad request")
     out = {}
@@ -178,11 +178,6 @@ def clean_machine(raw):
         if any(not re.match(r"^[A-Za-z0-9_.*?-]+$", x) for x in items if x):
             raise SettingsError(f"{LISTS[k]}: letters, digits, - _ . and * only")
         out[k] = list(dict.fromkeys(x for x in items if x))
-    links = raw.get("links") or []
-    if not isinstance(links, list) or len(links) > MAX_LINKS:
-        raise SettingsError(f"at most {MAX_LINKS} links per machine")
-    out["links"] = [{"name": _text(l.get("name"), "link name", 40, required=True), "url": _url(l.get("url"), "link address")}
-                    for l in links if isinstance(l, dict)]
     return out
 
 
@@ -201,7 +196,7 @@ def set_shortcuts(cfg, raw):
 
 def set_machine(cfg, name, raw):
     m, opts = _machine(cfg, name), clean_machine(raw)
-    for k in list(FLAGS) + list(LISTS) + ["links"]:
+    for k in list(FLAGS) + list(LISTS):
         if opts[k]:
             m[k] = opts[k]
         else:
@@ -403,7 +398,6 @@ def panel_data(cfg):
                      + (["Update buttons"] if m.get("updates") else []),
             "locked": locked,
             **{k: bool(m.get(k)) for k in FLAGS}, **{k: list(m.get(k) or []) for k in LISTS},
-            "links": [l for l in m.get("links") or [] if isinstance(l, dict)],
         })
     return {"shortcuts": [s for s in cfg.get("shortcuts") or [] if isinstance(s, dict)], "machines": machines,
             "flags": FLAG_TEXT, "lists": LISTS}
