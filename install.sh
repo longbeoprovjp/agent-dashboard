@@ -20,8 +20,8 @@ say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
 # ---- requirements
-command -v python3 >/dev/null || die "python3 is needed (3.11 or newer)"
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || die "python3 is too old: 3.11 or newer is needed"
+command -v python3 >/dev/null || die "python3 is needed (3.12 or newer)"
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || die "python3 is too old: 3.12 or newer is needed"
 for c in ssh ssh-keygen ssh-keyscan; do command -v $c >/dev/null || die "$c is needed (package openssh-client)"; done
 
 # ---- where the code comes from: this folder, or a downloaded tarball when piped from curl

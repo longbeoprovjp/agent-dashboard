@@ -13,7 +13,7 @@ library alone (no packages to install), plus an optional Rust build of the per-m
 
 ## Install
 
-On the machine that will watch the others (Linux with systemd, Python 3.11+, OpenSSH client):
+On the machine that will watch the others (Linux with systemd, Python 3.12+, OpenSSH client):
 
 ```sh
 git clone https://github.com/longbeoprovjp/agent-dashboard && cd agent-dashboard && ./install.sh

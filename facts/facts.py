@@ -45,7 +45,10 @@ PSEUDO_FS = {
 
 
 def run(cmd, timeout=20):
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:   # the program isn't installed here (e.g. nvidia-smi on a machine without an NVIDIA card)
+        return 127, "", f"{cmd[0]}: not installed"
     return p.returncode, p.stdout, p.stderr
 
 
