@@ -1,0 +1,13 @@
+#!/bin/sh
+# Root timer for machines whose facts.py can't use sudo (NoNewPrivileges): saves each drive's SMART reading to
+# /var/lib/agent-smart/<by-id name>.json for facts.py ("cache" in facts.json). Arguments: TYPE:/dev/disk/by-id/...
+# -n standby: never wakes a sleeping drive. Installed by install-smart-cache.sh.
+set -u
+install -d -m 0755 /var/lib/agent-smart
+for arg in "$@"; do
+    type=${arg%%:*}; dev=${arg#*:}
+    case $dev in /dev/disk/by-id/*) ;; *) echo "skip $arg: not a /dev/disk/by-id path" >&2; continue ;; esac
+    out=/var/lib/agent-smart/$(basename "$dev").json
+    /usr/sbin/smartctl -n standby -j -H -A -d "$type" "$dev" > "$out.tmp"
+    chmod 0644 "$out.tmp" && mv "$out.tmp" "$out"
+done

@@ -1,0 +1,11 @@
+# Saturday 09:00: after the machines' own scans (Saturday 03:30), a day before the Sunday backups and their report.
+[Unit]
+Description=Weekly app security report, Saturday morning
+
+[Timer]
+OnCalendar=Sat 09:00
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

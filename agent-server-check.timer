@@ -1,0 +1,11 @@
+# Every morning at 07:00. Persistent: if the machine was off at 07:00, it runs soon after it starts.
+[Unit]
+Description=Agent server check every morning
+
+[Timer]
+OnCalendar=*-*-* 07:00
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

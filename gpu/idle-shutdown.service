@@ -1,0 +1,6 @@
+[Unit]
+Description=Power off this on-demand machine after 30 idle minutes (see idle_shutdown.py)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/idle_shutdown.py

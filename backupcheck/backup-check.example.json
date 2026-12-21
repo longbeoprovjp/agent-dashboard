@@ -1,0 +1,32 @@
+{
+  "log": "~/backup-check.log",
+  "read_data_weeks": 12,
+  "restic": [
+    {
+      "name": "Photos+calendar",
+      "repo": "/media/USER/DRIVE/apps-restic",
+      "password_file": "~/.config/apps-restic/password",
+      "max_age_hours": 192,
+      "restore": {"path": "/srv/apps/backup/db", "sqlite": ["calendar.db", "photos.sqlite"]}
+    },
+    {
+      "name": "Immich",
+      "repo": "/mnt/DRIVE/immich-restic",
+      "password_file": "~/.config/immich-restic/password",
+      "max_age_hours": 192,
+      "restore": {"newest_in": "/backup/library/backups", "pattern": "immich-db-backup-*.sql.gz",
+                  "must_contain": "CREATE TABLE", "max_dump_age_hours": 72}
+    },
+    {
+      "name": "Settings folder",
+      "repo": "/mnt/DRIVE/settings-restic",
+      "password_file": "~/.config/settings-restic/password",
+      "max_age_hours": 192,
+      "restore": {"path": "/data/settings", "files": ["config.yml", "layout.json"]}
+    }
+  ],
+  "files": [
+    {"name": "Chat offsite", "dir": "/media/USER/DRIVE/chat-backups",
+     "kinds": ["continuwuity", "sounds", "bots", "env"], "max_age_hours": 192, "max_per_kind": 4}
+  ]
+}

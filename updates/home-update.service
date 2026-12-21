@@ -1,0 +1,10 @@
+[Unit]
+Description=Install all waiting package updates (started from the agent dashboard)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/home-update
+TimeoutStartSec=1h
+Nice=10

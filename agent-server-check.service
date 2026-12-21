@@ -1,0 +1,14 @@
+# The server check, run by agent-server-check.timer. Install with the timer:
+#   cp agent-server-check.service agent-server-check.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-server-check.timer
+# (needs `sudo loginctl enable-linger $USER` once, so it runs while you're logged out)
+[Unit]
+Description=Agent server check (facts from every machine, rules, report, phone alert on new problems)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/agent-dashboard
+ExecStart=/usr/bin/python3 -I %h/agent-dashboard/coordinator/agent.py run server-check
+TimeoutStartSec=15min
+NoNewPrivileges=yes

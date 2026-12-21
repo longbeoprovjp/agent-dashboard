@@ -1,0 +1,13 @@
+# The security check, run by agent-security-check.timer. Install with the timer:
+#   cp agent-security-check.service agent-security-check.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-security-check.timer
+[Unit]
+Description=Agent security check (SSH logins and firewall counts on the relay, phone alert on unknown logins)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/agent-dashboard
+ExecStart=/usr/bin/python3 -I %h/agent-dashboard/coordinator/agent.py run security-check
+TimeoutStartSec=5min
+NoNewPrivileges=yes

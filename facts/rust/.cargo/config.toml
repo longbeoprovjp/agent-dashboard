@@ -1,0 +1,6 @@
+# Static build for every watched machine: cargo build --release --target x86_64-unknown-linux-musl
+# No musl C compiler is installed, so the bundled SQLite is compiled with gcc; SQLITE_DISABLE_LFS stops it asking
+# glibc's headers for open64/fcntl64/..., which musl doesn't have (off_t is 64-bit on x86_64 anyway).
+[env]
+CC_x86_64_unknown_linux_musl = "gcc"
+CFLAGS_x86_64_unknown_linux_musl = "-DSQLITE_DISABLE_LFS -D_GNU_SOURCE"

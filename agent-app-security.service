@@ -1,0 +1,15 @@
+# The weekly app security report, run by agent-app-security.timer: collects each machine's own image scan (its cron
+# line, appscan/README.md), asks for each app's newest release and posts one Room message. Changes nothing, wakes
+# nothing. Install with the timer:
+#   cp agent-app-security.service agent-app-security.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-app-security.timer
+[Unit]
+Description=Weekly app security report (a Room message)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/agent-dashboard
+ExecStart=/usr/bin/python3 -I %h/agent-dashboard/coordinator/agent.py run app-security
+TimeoutStartSec=10min
+NoNewPrivileges=yes

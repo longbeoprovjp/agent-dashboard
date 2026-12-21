@@ -1,0 +1,4 @@
+config.json
+facts/facts.json
+data/
+__pycache__/

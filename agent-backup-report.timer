@@ -1,0 +1,12 @@
+# Sunday 11:00: after the night's backups (02:00-02:45) and backupbox's restore test (10:00, ~30 min), before backupbox
+# ejects the backup drive (15:00).
+[Unit]
+Description=Weekly backup report, Sunday 11:00
+
+[Timer]
+OnCalendar=Sun *-*-* 11:00
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

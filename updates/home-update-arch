@@ -1,0 +1,29 @@
+#!/bin/bash
+# Arch/CachyOS: installs every waiting update (pacman -Syu). Run as root by home-update.service, which the agent
+# dashboard's "Update now" starts (through agent-update-req). Never restarts the machine. Writes
+# /var/lib/home-update/last.json and last.log, both world-readable. Python venvs (ComfyUI's PyTorch) aren't touched.
+set -uo pipefail
+state=/var/lib/home-update
+install -d -m 755 "$state"
+started=$(date +%Y-%m-%dT%H:%M:%S%z)
+before=$(pacman -Q | sort)
+{
+  echo "== update started $started"
+  # wait up to 10 minutes for another pacman (a desktop updater, say) to finish
+  for _ in $(seq 120); do [ -e /var/lib/pacman/db.lck ] || break; sleep 5; done
+  pacman -Syu --noconfirm
+} > "$state/last.log" 2>&1
+rc=$?
+chmod 644 "$state/last.log"
+changed=$(comm -13 <(echo "$before") <(pacman -Q | sort) | wc -l)
+python3 -I - "$state" "$started" "$rc" "$changed" <<'PY'
+import json, os, sys, time
+state, started, rc, changed = sys.argv[1:]
+tail = open(f"{state}/last.log", errors="replace").read().splitlines()[-12:]
+with open(f"{state}/last.json.tmp", "w") as f:
+    json.dump({"started": started, "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ok": rc == "0",
+               "exit": int(rc), "changed": int(changed), "tail": tail}, f)
+os.chmod(f"{state}/last.json.tmp", 0o644)
+os.replace(f"{state}/last.json.tmp", f"{state}/last.json")
+PY
+exit "$rc"

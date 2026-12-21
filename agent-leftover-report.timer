@@ -1,0 +1,11 @@
+# First Sunday of January, April, July and October, 12:00: after the weekly backup report (11:00).
+[Unit]
+Description=Quarterly leftover report, first Sunday of the quarter
+
+[Timer]
+OnCalendar=Sun *-01,04,07,10-01..07 12:00
+Persistent=true
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

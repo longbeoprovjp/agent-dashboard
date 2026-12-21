@@ -1,0 +1,14 @@
+# The weekly backup report, run by agent-backup-report.timer: the server check (fresh facts, phone alerts on new
+# problems), then one message in the Room about every backup log. Install with the timer:
+#   cp agent-backup-report.service agent-backup-report.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-backup-report.timer
+[Unit]
+Description=Weekly backup report (server check, then a Room message)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/agent-dashboard
+ExecStart=/usr/bin/python3 -I %h/agent-dashboard/coordinator/agent.py run backup-report
+TimeoutStartSec=15min
+NoNewPrivileges=yes

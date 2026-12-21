@@ -1,0 +1,32 @@
+#!/bin/bash
+# Installs every waiting package update (not only security ones). Run as root by home-update.service, which the
+# agent dashboard's "Update now" starts. Keeps the config files you changed (confold) and never restarts the
+# machine. Writes /var/lib/home-update/last.json (how it went) and last.log (apt's output), both world-readable.
+set -uo pipefail
+state=/var/lib/home-update
+install -d -m 755 "$state"
+started=$(date +%Y-%m-%dT%H:%M:%S%z)
+export DEBIAN_FRONTEND=noninteractive
+lock=(-o DPkg::Lock::Timeout=600)   # unattended-upgrades may hold the lock: wait up to 10 minutes
+opts=(-y -q "${lock[@]}" -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+before=$(dpkg-query -W -f='${Package} ${Version}\n' | sort)
+{
+  echo "== update started $started"
+  apt-get -q "${lock[@]}" update &&
+    apt-get "${opts[@]}" full-upgrade &&
+    apt-get "${opts[@]}" autoremove
+} > "$state/last.log" 2>&1
+rc=$?
+chmod 644 "$state/last.log"
+changed=$(comm -13 <(echo "$before") <(dpkg-query -W -f='${Package} ${Version}\n' | sort) | wc -l)
+python3 -I - "$state" "$started" "$rc" "$changed" <<'EOF'
+import json, os, sys, time
+state, started, rc, changed = sys.argv[1:]
+tail = open(f"{state}/last.log", errors="replace").read().splitlines()[-12:]
+with open(f"{state}/last.json.tmp", "w") as f:
+    json.dump({"started": started, "finished": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "ok": rc == "0",
+               "exit": int(rc), "changed": int(changed), "tail": tail}, f)
+os.chmod(f"{state}/last.json.tmp", 0o644)
+os.replace(f"{state}/last.json.tmp", f"{state}/last.json")
+EOF
+exit "$rc"

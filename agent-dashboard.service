@@ -1,0 +1,18 @@
+# Dashboard as a systemd user service (on the coordinator machine):
+#   cp agent-dashboard.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now agent-dashboard
+#   sudo loginctl enable-linger $USER     # keeps it running while you're logged out, and starts it at boot
+# Where it listens: "dashboard": {"listen": "<Tailscale address>", "port": 8790} in config.json.
+[Unit]
+Description=Agent dashboard (read-only view of the agent step record)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/agent-dashboard
+ExecStart=/usr/bin/python3 -I %h/agent-dashboard/coordinator/dashboard.py
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

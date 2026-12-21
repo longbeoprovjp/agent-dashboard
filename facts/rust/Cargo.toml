@@ -1,0 +1,23 @@
+[package]
+name = "agent-facts"
+version = "0.1.0"
+edition = "2024"
+description = "Read-only facts about this machine as one JSON object: the Rust version of facts/facts.py"
+publish = false
+
+[[bin]]
+name = "agent-facts"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

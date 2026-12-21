@@ -1,0 +1,1 @@
+{"backup_logs": [{"name": "nightly", "path": "~/backup.log", "max_age_hours": 30, "dest": "backupbox's backup drive"}], "smart": [{"name": "USB drive", "device": "/dev/disk/by-id/ata-MODEL_SERIAL", "type": "sat"}]}

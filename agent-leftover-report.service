@@ -1,0 +1,14 @@
+# The quarterly leftover report, run by agent-leftover-report.timer: asks every reachable machine what could be deleted
+# and posts one message in the Room. It deletes nothing and wakes nothing. Install with the timer:
+#   cp agent-leftover-report.service agent-leftover-report.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-leftover-report.timer
+[Unit]
+Description=Quarterly leftover report (a Room message)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/agent-dashboard
+ExecStart=/usr/bin/python3 -I %h/agent-dashboard/coordinator/agent.py run leftover-report
+TimeoutStartSec=10min
+NoNewPrivileges=yes
