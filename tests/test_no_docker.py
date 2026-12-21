@@ -18,6 +18,9 @@ class NoDockerTest(unittest.TestCase):
     def test_python_facts_without_docker(self):
         self.assertEqual(docker_findings("FileNotFoundError: [Errno 2] No such file or directory: 'docker'"), [])
 
+    def test_python_facts_without_docker_since_run_catches_it(self):
+        self.assertEqual(docker_findings("docker: not installed"), [])
+
     def test_rust_facts_without_docker(self):
         self.assertEqual(docker_findings("docker: No such file or directory (os error 2)"), [])
 

@@ -441,7 +441,7 @@ def in_weekly_window(spec, now):
 DEFAULT_LIMITS = {"disk_warn": 85, "disk_crit": 95, "temp_warn": 75, "temp_crit": 85, "mem_free_warn_pct": 10,
                   "cert_warn_days": 21, "cert_crit_days": 7, "update_crit_days": 30, "ssh_fail_hour_warn": 300}
 
-DOCKER_MISSING = re.compile(r"No such file or directory|FileNotFoundError|executable file not found|command not found")
+DOCKER_MISSING = re.compile(r"No such file or directory|FileNotFoundError|: not installed|executable file not found|command not found")
 
 
 def docker_not_installed(dk) -> bool:
