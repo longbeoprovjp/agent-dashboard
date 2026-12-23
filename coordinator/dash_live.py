@@ -235,8 +235,18 @@ def machines_summary(config_path):
                     f["power"] = "off"   # only on when someone uses it (the gaming PC); on but silent = down
             return machine_tile(m["name"], f), backup_rows(m["name"], f)
 
-        with cf.ThreadPoolExecutor(max_workers=8) as pool:
+        import beszel   # network speed from the Beszel hub, if config.json has "beszel" (cached; {} on any error)
+        with cf.ThreadPoolExecutor(max_workers=9) as pool:
+            bz = pool.submit(beszel.machines, cfg)
             results = list(pool.map(one, cfg["machines"]))
+            try:
+                bz = bz.result(timeout=beszel.TIMEOUT * 3)
+            except Exception:
+                bz = {}
+        for t, _ in results:
+            b = bz.get(t["name"]) if t.get("up") else None
+            if b and b.get("up"):
+                t.update(net_down=b.get("net_down"), net_up=b.get("net_up"))
         data = {"collected_at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
                 "machines": [t for t, _ in results], "backups": [b for _, rows in results for b in rows]}
         _machines.update(at=time.monotonic(), data=data)

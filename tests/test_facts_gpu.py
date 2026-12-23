@@ -73,6 +73,21 @@ class GpuFactsTest(unittest.TestCase):
         self.assertIn("error", facts.wake(cfg, "optiplex"))
         self.assertIn("error", facts.wake({"wake": {"x": {"mac": "nope"}}}, "x"))
 
+    def test_wake_add_lists_a_machine_and_keeps_the_rest(self):
+        p = Path(self.tmp.name) / "facts.json"
+        p.write_text(json.dumps({"smart": [1], "wake": {"precision": {"mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255"}}}))
+        self.assertTrue(facts.wake_add(p, "office-pc", "AA-BB-CC-DD-EE-02", "192.168.1.255")["changed"])
+        cfg = json.loads(p.read_text())
+        self.assertEqual(cfg["smart"], [1])
+        self.assertEqual(cfg["wake"]["precision"]["mac"], "aa:bb:cc:dd:ee:01")
+        self.assertEqual(cfg["wake"]["office-pc"], {"mac": "aa:bb:cc:dd:ee:02", "broadcast": "192.168.1.255"})
+        self.assertTrue((p.parent / "facts.json.before-wake-office-pc").exists())
+        self.assertFalse(facts.wake_add(p, "office-pc", "aa:bb:cc:dd:ee:02", "192.168.1.255")["changed"])
+        for bad in (("x", "aa:bb:cc:dd:ee:02", "8.8.8.8"), ("x", "nope", "192.168.1.255"),
+                    ("../x", "aa:bb:cc:dd:ee:02", "192.168.1.255"), ("x", "aa:bb:cc:dd:ee:02", "127.0.0.1")):
+            self.assertIn("error", facts.wake_add(p, *bad))
+        self.assertEqual(json.loads(p.read_text()), cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

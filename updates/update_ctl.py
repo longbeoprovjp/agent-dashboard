@@ -9,10 +9,13 @@ five words and nothing else:
     restart         restarts the machine in one minute
     restart-cancel  cancels that restart (or a planned power-off)
     poweroff        switches the machine off in one minute (Arch/CachyOS only: the Precision; Wake-on-LAN starts it)
+    sleep           suspends the machine now (Debian/Mint with the sudo rule: Ki, whose USB network adapter wakes it
+                    from sleep but not from a full shutdown; the dashboard's Power on sends the wake packet)
     work            what is running that a restart or power-off would cut short (see running_work)
-    restart-force, poweroff-force   the same as restart and poweroff, after the person saw that list and said yes
+    restart-force, poweroff-force, sleep-force   the same as restart, poweroff and sleep, after the person saw that
+                    list and said yes
 
-restart and poweroff refuse while running_work finds something, and say what ({"error": ..., "work": [...]}).
+restart, poweroff and sleep refuse while running_work finds something, and say what ({"error": ..., "work": [...]}).
 
 Root work goes through sudo rules for these exact command lines (install-updates.sh), so no password is stored
 anywhere. Standard library only; prints one JSON object.
@@ -38,6 +41,7 @@ SUDO = {
     "update": ["/usr/bin/systemctl", "start", "--no-block", UNIT],
     "restart": ["/usr/sbin/shutdown", "-r", "+1"],
     "restart-cancel": ["/usr/sbin/shutdown", "-c"],
+    "sleep": ["/usr/bin/systemctl", "--no-block", "suspend"],   # --no-block: the answer gets out before it sleeps
 }
 
 
@@ -246,7 +250,7 @@ def request(word):
     return "the update helper didn't pick the request up (is agent-update-req.path running?)"
 
 
-FORCE = {"restart-force": "restart", "poweroff-force": "poweroff"}
+FORCE = {"restart-force": "restart", "poweroff-force": "poweroff", "sleep-force": "sleep"}
 
 
 def act(word):
@@ -254,9 +258,11 @@ def act(word):
     busy = unit_prop(UNIT, "ActiveState") in ("activating", "active")
     if word == "poweroff" and not ARCH:
         return {"error": "power off isn't set up on this machine"}
-    if busy and word in ("update", "restart", "poweroff"):
+    if word == "sleep" and ARCH:
+        return {"error": "sleep isn't set up on this machine"}
+    if busy and word in ("update", "restart", "poweroff", "sleep"):
         return {"error": "an update is running; wait for it to finish"}
-    if word in ("restart", "poweroff") and not force:
+    if word in ("restart", "poweroff", "sleep") and not force:
         work = running_work()
         if work:
             n = len(work)
@@ -282,7 +288,7 @@ def act(word):
 def main():
     words = (os.environ.get("SSH_ORIGINAL_COMMAND") or " ".join(sys.argv[1:]) or "status").split()
     if len(words) != 1 or (words[0] not in ("status", "work", "poweroff") and words[0] not in SUDO and words[0] not in FORCE):
-        out = {"error": "unknown command; use status, work, update, restart, restart-cancel or poweroff"}
+        out = {"error": "unknown command; use status, work, update, restart, restart-cancel, poweroff or sleep"}
     elif words[0] == "work":
         out = {"work": running_work()}
     else:

@@ -120,10 +120,11 @@ def waiting_for(items, workers):
     for at, author, kind, text, _ in items:
         if kind not in ("message", "error"):
             continue
-        owed.pop(author, None)
+        owed.pop(room_mod().ALIASES.get(author, author), None)
         if author == "you":
             for name in (m.lower() for m in re.findall(r"@([A-Za-z][\w-]*)", text)):
-                if name == "claude" or name in workers and minutes_since(at, now) < ANSWER_MINUTES:
+                name = room_mod().ALIASES.get(name, name)
+                if room_mod().is_claude(name) or name in workers and minutes_since(at, now) < ANSWER_MINUTES:
                     owed[name] = at
     return owed
 
@@ -135,11 +136,13 @@ STATE_KIND = {"accepted": "ok", "sent back": "warning", "to review": "info", "no
 
 
 def role_of(author, kind=""):
-    return "error" if kind == "error" else author if author in ("claude", "you") else "machine"
+    return "error" if kind == "error" else "claude" if room_mod().is_claude(author) else "you" if author == "you" else "machine"
 
 
 def avatar(author, kind=""):
-    return f'<span class="av {role_of(author, kind)}">{esc((author or "?")[:2].upper())}</span>'
+    a = author or "?"
+    short = "C" + a[7:8] if a.startswith("claude-") else a[:2]   # CJ, CI: the two Claudes
+    return f'<span class="av {role_of(author, kind)}">{esc(short.upper())}</span>'
 
 
 def clock(at):
@@ -202,7 +205,7 @@ def task_block(t):
             + fold(f'i{t["run"]}', "What it was asked", ask) + (reply_folds(reply) if reply else ""))
     note = re.sub(r"^(Accepted|Sent back):? ?", "", verdict[3]) if verdict else ""
     if note:
-        body += f'<p class="note">{avatar("claude")}<span>{inline(note)}</span></p>'
+        body += f'<p class="note">{avatar(room_mod().CAPTAIN)}<span>{inline(note)}</span></p>'
     return message(t["worker"], t["at"], body, f'task {t.get("n")}' + (f' · via {t["model"]}' if t.get("model") else ""))
 
 
@@ -216,9 +219,9 @@ def feed_html(view, items, tasks, owed, there=()):
         out.append(room_item(i))
     if view in ("all", "messages"):
         for name in owed:
-            soon = name != "claude" or name in there and minutes_since(owed[name], dt.datetime.now().astimezone()) < ANSWER_MINUTES
-            text = "is answering…" if soon else "reads this in the next session" if name in there else \
-                "answers when the laptop is back"
+            soon = not room_mod().is_claude(name) or name in there and minutes_since(owed[name], dt.datetime.now().astimezone()) < ANSWER_MINUTES
+            text = "is answering…" if soon else "reads this in the next session" if name in there or name in room_mod().CLAUDES[1:] \
+                else "answers when the laptop is back"
             out.append(f'<div class="owed muted small">{avatar(name)}{esc(name)} {text}</div>')
     return "".join(out) or '<p class="muted empty">Nothing here in the last 7 days.</p>'
 
@@ -254,9 +257,11 @@ def info_html(config_path, workers, remote, tasks, view):
           for m in (recent_machines(config_path, False) or {}).get("machines") or []}
     people = [(n, w["model"], up.get(n, "")) for n, w in workers.items()]
     people += [(n, model or "its machine is off", "away" if not on else "here" if model else "off") for n, (model, on) in remote.items() if n not in workers]
-    if "claude" not in remote:
-        people.append(("claude", "reads the room each session", ""))
-    people.sort(key=lambda x: (x[0] != "claude", x[0]))
+    if room_mod().CAPTAIN not in remote:
+        people.append((room_mod().CAPTAIN, room_mod().ABOUT.get(room_mod().CAPTAIN, "reads the room each session"), ""))
+    for other in room_mod().CLAUDES[1:]:
+        people.append((other, room_mod().ABOUT.get(other, "reads the room each session"), ""))
+    people.sort(key=lambda x: (not room_mod().is_claude(x[0]), x[0]))
     out.append("<h3>In the room</h3>" + "".join(
         f'<div class="person">{avatar(n)}<div><b>{esc(n)}</b><div class="muted small">{esc(sub)}</div></div>'
         + (badge(s, {"on": "up", "here": "up", "off": "info", "away": "info", "down": "down"}[s]) if s else "") + "</div>" for n, sub, s in people))
@@ -281,7 +286,7 @@ def room_parts(config_path, view):
     t = None if view in VIEWS else tasks[int(view)]
     parts = {"threads": threads_html(view, items, tasks), "feed": feed_html(view, items, tasks, owed, there),
              "info": info_html(config_path, workers, remote, tasks, view)}
-    return view, t, list(dict.fromkeys(["claude", *workers, *remote])), parts
+    return view, t, list(dict.fromkeys([*room_mod().CLAUDES, *workers, *remote])), parts
 
 
 def room_feed(config_path, view="all"):

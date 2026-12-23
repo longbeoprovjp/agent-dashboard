@@ -260,6 +260,31 @@ class InviteTest(Base):
             with self.assertRaises(settings.SettingsError):
                 inv.start(self.cfg, bad)
 
+    def test_power_choices_reach_the_command_and_notes_come_back(self):
+        self.fake_agent("""
+            import sys
+            print("  curl -fsSL http://x/join/t/install.sh | bash", flush=True)
+            print("  note: " + " ".join(sys.argv[sys.argv.index("invite"):]), flush=True)
+            print("  added lap (bob@1.2.3.4), on demand; first facts read: OK", flush=True)
+        """)
+        inv = settings.Invite()
+        inv.start(self.cfg, "lap", updates=True, on_demand=True, wake_via="nas", sleep=True)
+        for _ in range(50):
+            if inv.status()["state"] != "waiting":
+                break
+            time.sleep(0.1)
+        st = inv.status()
+        self.assertEqual(st["state"], "joined")
+        self.assertEqual(st["notes"], ["invite lap --minutes 15 --updates --on-demand --wake-via nas --sleep"])
+
+    def test_power_choices_that_cant_work_are_refused(self):
+        inv = settings.Invite()
+        for kw in ({"wake_via": "nas"}, {"on_demand": True, "wake_via": "gpu"}, {"on_demand": True, "wake_via": "hub"},
+                   {"on_demand": True, "sleep": True}):
+            with self.assertRaises(settings.SettingsError, msg=kw):
+                inv.start(self.cfg, "lap", **kw)
+        self.assertEqual(settings.wake_senders(json.loads(self.cfg.read_text())), ["nas", "box"])
+
 
 class RealInviteCommandTest(unittest.TestCase):
     def test_agent_invite_imports_join_under_isolated_mode(self):

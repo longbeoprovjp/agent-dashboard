@@ -5,6 +5,7 @@ panel reads GET /api/settings/data. Imports only dash_base, like the other pages
 from pathlib import Path
 
 from dash_base import esc, icon, page
+from dash_tour import TOUR_LINK, TOUR_TAIL, tour_head
 import settings as st
 
 MENU = [("Dashboard", [("shortcuts", "Shortcuts"), ("machines", "Machines"), ("look", "Look")]),
@@ -53,8 +54,8 @@ def page_machines(cfg):
     add = (f'<button class="sbtn primary" data-add-m>{icon("plus")}Add machine</button>' if can_invite(cfg) else
            f'<button class="sbtn" disabled title="The dashboard listens on 127.0.0.1 only: set dashboard.listen to its '
            f'Tailscale address first">{icon("plus")}Add machine</button>')
-    return (head("Machines", "What the daily check watches. Power, wake and how a machine is reached are set up on "
-                 "the machines themselves, so those stay in config.json.", add)
+    return (head("Machines", "What the daily check watches. A new machine's power setup (On demand, Power on, Sleep) is "
+                 "chosen in Add machine; after that, power, wake and how a machine is reached stay in config.json.", add)
             + '<table class="slist"><thead><tr><th>Machine</th><th>Options</th><th></th></tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table>')
 
@@ -197,8 +198,10 @@ def settings_page(config_path, sub="shortcuts"):
     menu = "".join(f'<div class="grp">{esc(g)}</div>' + "".join(
         f'<a href="/settings/{k}" class="{"on" if k == sub else ""}">{esc(t)}'
         + (f'<span class="n">{counts[k]}</span>' if k in counts else "") + "</a>" for k, t in items) for g, items in MENU)
+    menu += f'<div class="grp">Help</div>{TOUR_LINK}'
     body = (edit_head() + f'<div class="settings" id="settings" data-version="{esc(v)}" data-sub="{sub}">'
-            f'<nav class="smenu" aria-label="Settings">{menu}</nav><section>{PAGES[sub](cfg)}</section></div>' + EDIT_TAIL)
+            f'<nav class="smenu" aria-label="Settings">{menu}</nav><section>{PAGES[sub](cfg)}</section></div>' + EDIT_TAIL
+            + tour_head() + TOUR_TAIL)
     return page("Settings", body, "settings")
 
 
@@ -288,6 +291,11 @@ dialog.sdlg::backdrop { background:rgba(15,23,42,.4) }
 dialog.sdlg .phead { padding:14px 18px; border-bottom:1px solid var(--line); font-weight:600; display:flex; align-items:center }
 dialog.sdlg .phead .grow { flex:1 } dialog.sdlg .dbody { padding:16px 18px; display:flex; flex-direction:column; gap:14px }
 dialog.sdlg label.f { display:flex; flex-direction:column; gap:5px; font-size:12.5px; color:var(--muted) }
+dialog.sdlg .dsec { font-weight:600; font-size:12.5px; color:var(--fg); border-top:1px solid var(--line); padding-top:12px; margin-top:2px }
+dialog.sdlg .ipower { display:flex; flex-direction:column; gap:12px } dialog.sdlg .ipower[hidden] { display:none }
+dialog.sdlg select { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg) }
+dialog.sdlg .inotes { margin:0; padding-left:18px; color:var(--muted); font-size:12.5px; display:flex; flex-direction:column; gap:4px }
+dialog.sdlg .inotes:empty { display:none }
 dialog.sdlg .pfoot { padding:12px 18px; border-top:1px solid var(--line); display:flex; justify-content:flex-end; gap:8px; align-items:center }
 .steps { display:flex; gap:8px; font-size:12.5px; color:var(--muted) } .steps b { color:var(--accent) }
 pre.cmd { margin:0; padding:12px; background:var(--soft); border:1px solid var(--line); border-radius:8px; white-space:pre-wrap; word-break:break-all; font-size:12.5px; user-select:all }
@@ -454,10 +462,23 @@ SETTINGS_JS = r"""(function () {
   var poll = null;
   function addMachine() {
     clearTimeout(poll);
+    if (!data) return load().then(addMachine);
+    var senders = data.wake_senders || [];
     q(".dbody", dlg).innerHTML = '<div class="steps"><b>1 Name</b> → 2 Run the line → 3 Joined</div>' +
       '<label class="f">Its name<input name="iname" maxlength="31" placeholder="office-pc"></label>' +
       '<div class="opt"><div><b>Update buttons</b><span class="d">Update now / Restart on its card (asks for sudo there; Debian/Ubuntu)</span></div>' +
-      '<label class="switch"><input type="checkbox" name="iupdates" aria-label="Update buttons"><span></span></label></div>';
+      '<label class="switch"><input type="checkbox" name="iupdates" aria-label="Update buttons"><span></span></label></div>' +
+      '<div class="dsec">Power</div>' +
+      '<div class="opt"><div><b>On demand</b><span class="d">Switched on only when needed: off is normal, not an alert</span></div>' +
+      '<label class="switch"><input type="checkbox" name="iondemand" aria-label="On demand"><span></span></label></div>' +
+      '<div class="ipower" hidden>' +
+      '<label class="f">Power on button<select name="iwake"><option value="">None: switched on by hand</option>' +
+      senders.map(function (n) { return '<option value="' + esc(n) + '">Wake-on-LAN, sent by ' + esc(n) + '</option>'; }).join("") +
+      '</select><span class="d">Needs a network cable (Wi-Fi can\'t be woken). The installer turns Wake-on-LAN on (asks for sudo); ' +
+      'the BIOS may need it too.</span></label>' +
+      '<div class="opt"><div><b>Sleep button</b><span class="d">Needs the Update buttons. Use it for laptops and USB network adapters: ' +
+      'they wake from Sleep, not from Power off</span></div>' +
+      '<label class="switch"><input type="checkbox" name="isleep" aria-label="Sleep button"><span></span></label></div></div>';
     q(".pfoot", dlg).innerHTML = '<span class="msg" style="flex:1"></span><button type="button" class="sbtn" data-dclose>Cancel</button>' +
       '<button type="button" class="sbtn primary" data-dnext>Make the line</button>';
     if (!dlg.open) dlg.showModal();
@@ -476,8 +497,10 @@ SETTINGS_JS = r"""(function () {
       foot.innerHTML = '<button type="button" class="sbtn" data-icancel>Cancel the invite</button>';
       pollInvite();
     } else if (s.state === "joined") {
-      body.innerHTML = '<div class="steps">1 Name → 2 Run the line → <b>3 Joined</b></div><div><span class="badge up">Joined</span> <span data-r></span></div>';
-      q("[data-r]", body).textContent = (s.result || s.name).replace(/^added /, "") + ". First facts read: OK.";
+      body.innerHTML = '<div class="steps">1 Name → 2 Run the line → <b>3 Joined</b></div><div><span class="badge up">Joined</span> <span data-r></span></div>' +
+        '<ul class="inotes"></ul>';
+      q("[data-r]", body).textContent = (s.result || s.name).replace(/^added /, "").replace(/; first facts read: OK$/, "") + ". First facts read: OK.";
+      (s.notes || []).forEach(function (n) { q(".inotes", body).appendChild(el("li", {}, esc(n))); });
       foot.innerHTML = '<button type="button" class="sbtn primary" data-idone>Done</button>';
     } else if (s.state && s.state !== "none") {
       body.innerHTML = '<p class="msg err"></p><pre class="cmd"></pre>';
@@ -522,7 +545,9 @@ SETTINGS_JS = r"""(function () {
     if (t.closest("[data-dclose]")) { dlg.close(); return; }
     var nx = t.closest("[data-dnext]");
     if (nx) {
-      post({ what: "invite", name: q("[name=iname]", dlg).value.trim(), updates: q("[name=iupdates]", dlg).checked },
+      var od = q("[name=iondemand]", dlg).checked;
+      post({ what: "invite", name: q("[name=iname]", dlg).value.trim(), updates: q("[name=iupdates]", dlg).checked,
+             on_demand: od, wake_via: od ? q("[name=iwake]", dlg).value : "", sleep: od && q("[name=isleep]", dlg).checked },
            q(".pfoot .msg", dlg), nx).then(function (j) { if (j) showInvite(j); });
       return;
     }
@@ -584,6 +609,9 @@ SETTINGS_JS = r"""(function () {
   function showBar() { var b = q("[data-savebar]"); if (b) b.classList.add("show"); }
   document.addEventListener("input", function (e) { if (e.target.closest(".spanel")) dirty = true; if (e.target.closest("[data-form]")) showBar(); });
   document.addEventListener("change", function (e) {
+    if (e.target.matches("dialog.sdlg [name=iondemand]")) q(".ipower", dlg).hidden = !e.target.checked;
+    if (e.target.matches("dialog.sdlg [name=isleep]") && e.target.checked) q("[name=iupdates]", dlg).checked = true;
+    if (e.target.matches("dialog.sdlg [name=iupdates]") && !e.target.checked) q("[name=isleep]", dlg).checked = false;
     if (e.target.closest(".spanel")) dirty = true;
     if (e.target.closest("[data-form]")) showBar();
     var c = e.target.closest("[data-cookie]");

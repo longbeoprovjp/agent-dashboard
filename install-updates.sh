@@ -4,7 +4,8 @@
 #   bash install-updates.sh "<coordinator's agent_update.pub line>" <coordinator address(es)>
 # - unattended-upgrades: Debian security updates install by themselves every day; it never restarts the machine
 # - /usr/local/sbin/home-update + home-update.service: installs every waiting update as root when started
-# - /etc/sudoers.d/agent-update: lets this user start that service and plan or cancel a restart, nothing else
+# - /etc/sudoers.d/agent-update: lets this user start that service, plan or cancel a restart and suspend the machine
+#   (the Sleep button, shown only for machines with "sleep": true in config.json), nothing else
 # - updates/update_ctl.py to ~/.local/share/agent-update/, and the key in ~/.ssh/authorized_keys with restrict,
 #   from= and command= (it can only run update_ctl.py, whatever it asks for). Safe to run again.
 set -euo pipefail
@@ -28,6 +29,7 @@ cat > "$tmp" <<EOF
 $me ALL=(root) NOPASSWD: /usr/bin/systemctl start --no-block home-update.service
 $me ALL=(root) NOPASSWD: /usr/sbin/shutdown -r +1
 $me ALL=(root) NOPASSWD: /usr/sbin/shutdown -c
+$me ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block suspend
 EOF
 sudo visudo -cf "$tmp" >/dev/null
 sudo install -m 0440 -o root -g root "$tmp" /etc/sudoers.d/agent-update

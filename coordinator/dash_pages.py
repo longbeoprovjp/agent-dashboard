@@ -137,6 +137,7 @@ def update_block(m):
             '<span class="muted small" data-ud></span></div><div class="btns">'
             '<button data-act="update">Update now</button><button data-act="restart">Restart</button>'
             + ('<button data-act="poweroff">Power off</button>' if m.get("poweroff") or m.get("power_via") else "")
+            + ('<button data-act="sleep">Sleep</button>' if m.get("sleep") else "")
             + '<button data-act="restart-cancel" hidden>Cancel restart</button></div></div>')
 
 
@@ -144,9 +145,9 @@ def power_block(m):
     """Power on button for an on-demand machine (power_via in config.json); shown by app.js while it's off."""
     if not m.get("power_via") and not m.get("wake_via"):
         return ""
-    note = "switched off when idle" if m.get("power_via") else "off or asleep; Wake-on-LAN"
-    return (f'<div class="pwr" data-pwr="{esc(m["name"])}" hidden><div class="muted small">{note}; '
-            'starts in about a minute</div><div class="btns"><button data-pwr-on>Power on</button></div></div>')
+    how = "asks its BMC" if m.get("power_via") else "sends Wake-on-LAN"
+    return (f'<div class="pwr" data-pwr="{esc(m["name"])}" hidden><div class="btns">'
+            f'<button data-pwr-on title="{how}; it starts in about a minute">Power on</button></div></div>')
 
 
 def ai_link(t):
@@ -337,6 +338,48 @@ def meter(key, value):
             f'<span><span data-k="{key}">{esc(value if value is not None else "—")}</span>%</span>')
 
 
+import beszel  # noqa: E402  (rates for the network chart; the module itself only reads when asked)
+
+
+def area_chart(values, label, unit="%", fixed_max=None, cls=""):
+    """A small filled line over the last 24 h (Beszel's history), with the label, latest and peak above it."""
+    pts = [(i, v) for i, v in enumerate(values) if isinstance(v, (int, float))]
+    if len(pts) < 2:
+        return ""
+    W, H, n = 120, 34, len(values)
+    hi = fixed_max or max(max(v for _, v in pts) * 1.15, 1e-9)
+    xy = [(i * W / max(n - 1, 1), H - 1 - min(v, hi) / hi * (H - 3)) for i, v in pts]
+    line = " ".join(f"{x:.1f},{y:.1f}" for x, y in xy)
+    area = f"{xy[0][0]:.1f},{H} {line} {xy[-1][0]:.1f},{H}"
+    vals = [v for _, v in pts]
+    fmt = (lambda v: f"{v:.0f}{unit}") if unit == "%" else (lambda v: beszel.human_rate(v))
+    tip = f"{label}, last 24 h: now {fmt(vals[-1])}, peak {fmt(max(vals))}, low {fmt(min(vals))}"
+    return (f'<div class="ac {cls}"><div class="ach"><span>{esc(label)}</span><span class="muted">peak {esc(fmt(max(vals)))}</span></div>'
+            f'<svg viewBox="0 0 {W} {H}" preserveAspectRatio="none" role="img" aria-label="{esc(tip)}"><title>{esc(tip)}</title>'
+            f'<polygon points="{area}" class="fill"/><polyline points="{line}" fill="none" class="ln" '
+            f'vector-effect="non-scaling-stroke"/></svg></div>')
+
+
+def beszel_block(b):
+    """Last 24 h from Beszel under the meters: CPU and memory charts, network, and a link to Beszel's own page."""
+    hist = (b or {}).get("hist") or []
+    if len(hist) < 2:
+        return ""
+    charts = (area_chart([h["cpu"] for h in hist], "CPU", fixed_max=100, cls="cpu")
+              + area_chart([h["mem"] for h in hist], "Memory", fixed_max=100, cls="mem")
+              + area_chart([h["net"] for h in hist], "Network", unit="B/s", cls="net"))
+    first = hist[0].get("t") or ""
+    span = "last 24 h"
+    try:
+        hours = (time.time() - dt.datetime.fromisoformat(first.replace("Z", "+00:00")).timestamp()) / 3600
+        span = "last 24 h" if hours > 20 else f"last {max(1, round(hours))} h"
+    except ValueError:
+        pass
+    return (f'<div class="bz"><div class="bzh"><span class="muted small">{span}</span>'
+            f'<a class="small" href="{esc(b["url"])}" target="_blank" rel="noreferrer">Graphs ↗</a></div>'
+            f'<div class="acs">{charts}</div></div>')
+
+
 def machine_spec(m, last, sub):
     """A machine's numbers table (CPU, memory, disks, heat, GPU, containers); sub = no real reading yet."""
     temp = last.get("temp_max_f")
@@ -367,6 +410,7 @@ def machine_carousel(con, cfg, runs, notes=None):
     machine, as before the carousel): only the stylesheet differs, so switching needs no reload."""
     collected = steps_of(con, runs, "collect")
     machines = cfg.get("machines") or [{"name": n} for n in sorted(collected)]
+    bz = beszel.machines(cfg)   # 24 h history and network speed ({} when it isn't set up or can't be reached)
     cards = []
     for m in machines:
         name, readings, last = m["name"], {}, {}
@@ -380,15 +424,21 @@ def machine_carousel(con, cfg, runs, notes=None):
                 last = t
         meters = "".join(f'<span class="m"><span>{label}</span>{meter(k, last.get(k))}</span>'
                          for label, k in (("CPU", "cpu_pct"), ("Memory", "mem_used_pct"), ("Disk", "disk_used_pct")))
+        b = bz.get(name) or {}
+        if b.get("net_down") or b.get("net_up"):
+            meters += (f'<span class="m net"><span>Network</span><span class="nt">↓ <span data-k="net_down">'
+                       f'{esc(b.get("net_down") or "—")}</span> &nbsp;↑ <span data-k="net_up">{esc(b.get("net_up") or "—")}</span></span></span>')
+        up_h = last.get("uptime_hours")
+        uptime = (f" · up {up_h / 24:.0f} days" if up_h >= 48 else f" · up {up_h:.0f} h") if isinstance(up_h, (int, float)) else ""
         spec = (machine_spec(m, last, None) + ai_link(last)
                 + ('<div class="small" style="margin-top:8px">' + badge("restart needed for updates", "warning") + "</div>"
                    if last.get("reboot_required") else "")
                 if last else machine_spec(m, {"ai": m.get("ai")}, "off"))
         cards.append(f'<article class="card machine mcard" data-m="{esc(name)}">'
                      f'<div class="who"><div class="head">{icon("server")}<b>{esc(name)}</b><span class="badge" data-up>…</span></div>'
-                     f'<div class="muted small" data-os>{esc(short_os(last.get("os")) or "no readings yet")}</div>'
+                     f'<div class="muted small" data-os>{esc((short_os(last.get("os")) + uptime) if last.get("os") else "no readings yet")}</div>'
                      f'{plan_block((notes or {}).get(name, []))}</div>'
-                     f'<div class="meters small">{meters}</div><div class="act">{update_block(m)}{power_block(m)}</div>'
+                     f'<div class="meters small">{meters}</div>{beszel_block(b)}<div class="act">{update_block(m)}{power_block(m)}</div>'
                      f'<details class="mmore"><summary>Details</summary>{spec}</details></article>')
     # every machine at once (a grid; the list view is the same cards, one row each)
     return (f'<div class="carousel" data-carousel data-view="{choice("dash_machines")}">'
@@ -687,9 +737,9 @@ def planned_notes(con, names):
 
 
 def plan_block(notes):
-    # "switched off" is from the last check: it shows only while the live numbers say the machine is off (app.js)
-    return "".join(f'<div class="plan"{" data-off" if w.startswith("switched off") else ""}>{icon("moon")}<span>{esc(w)}'
-                   + (f" · {esc(d)}" if d else "") + "</span></div>" for w, d in notes)
+    # "on demand" is left out: the card's badge says it (app.js) while the live numbers say the machine is off
+    return "".join(f'<div class="plan">{icon("moon")}<span>{esc(w)}' + (f" · {esc(d)}" if d else "") + "</span></div>"
+                   for w, d in notes if w != "on demand")
 
 
 def status_top(con, jobs, names=()):

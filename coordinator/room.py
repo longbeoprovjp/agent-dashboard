@@ -31,7 +31,26 @@ CREATE TABLE IF NOT EXISTS here (name TEXT PRIMARY KEY, model TEXT, seen REAL);
 """
 MAX_TEXT = 4000
 MENTION = re.compile(r"@([A-Za-z][\w-]*)")
-CAPTAIN = "claude"
+def _room_names():
+    """The Claudes in the room, from room_names.json next to this file: {"claudes": [captain, others...],
+    "about": {name: one line for the "In the room" list}}. Without it: one Claude, called "claude"."""
+    try:
+        n = json.loads(Path(__file__).with_name("room_names.json").read_text())
+    except (OSError, ValueError):
+        n = {}
+    claudes = tuple(c for c in (n.get("claudes") or []) if isinstance(c, str) and c) or ("claude",)
+    about = n.get("about") if isinstance(n.get("about"), dict) else {}
+    return claudes, about
+
+
+CLAUDES, ABOUT = _room_names()
+CAPTAIN = CLAUDES[0]   # captain of the workers; answers through workers/room_agent.py on its machine
+ALIASES = {"claude": CAPTAIN}   # "@claude" still means the laptop's Claude
+
+
+def is_claude(name):
+    """One of the Claudes (also "claude", the name before there were two)."""
+    return name == "claude" or str(name).startswith("claude-")
 HERE_SECONDS = 40    # the laptop says who is there every 10 s
 NAME = re.compile(r"[a-z][\w-]{0,39}", re.I)
 
@@ -226,7 +245,7 @@ def handle_post(con, text, workers, author="you", background=True):
     if not rid:
         return {"error": "empty message"}
     asked = []
-    for name in dict.fromkeys(m.lower() for m in MENTION.findall(text)):
+    for name in dict.fromkeys(ALIASES.get(m.lower(), m.lower()) for m in MENTION.findall(text)):
         w = workers.get(name)
         if not w:
             remote = here(con)
@@ -234,8 +253,8 @@ def handle_post(con, text, workers, author="you", background=True):
                 asked.append(name)   # the laptop picks it up
             elif name in remote:
                 post(con, "room", f"The laptop is off or asleep: @{name} answers when it is back.")
-            elif name != CAPTAIN:   # the captain reads the room at the start of its next session anyway
-                known = list(dict.fromkeys([CAPTAIN, *workers, *remote]))
+            elif name not in CLAUDES:   # both Claudes read the room at the start of their next session anyway
+                known = list(dict.fromkeys([*CLAUDES, *workers, *remote]))
                 post(con, "room", f"@{name} isn't in the room (there is: {', '.join('@' + n for n in known)})", kind="error")
             continue
         history = messages(con)

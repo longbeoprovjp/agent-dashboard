@@ -11,6 +11,7 @@
 //!   agent-facts leftovers  sizes of things that pile up (the quarterly report)
 //!   agent-facts app-scans  what this machine's weekly image scan found (appscan/app_scan.py)
 //!   agent-facts wake NAME  Wake-on-LAN for a machine in facts.json's "wake"
+//!   agent-facts wake-add NAME MAC BROADCAST   adds one there (the only write; a machine joining with Wake-on-LAN)
 //!   agent-facts power NAME status|on|soft   IPMI for a machine in facts.json's "ipmi"
 //!
 //! The words come from SSH_ORIGINAL_COMMAND when set (a forced-command SSH key), else from the arguments.
@@ -64,6 +65,9 @@ fn main() {
 
     if word(0) == "wake" {
         return print(&power::wake(&cfg, word(1)));
+    }
+    if word(0) == "wake-add" {
+        return print(&power::wake_add(&dir.join("facts.json"), word(1), word(2), word(3)));
     }
     if word(0) == "power" {
         return print(&power::power(&cfg, word(1), word(2)));

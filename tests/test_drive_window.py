@@ -33,7 +33,7 @@ def at(day, hm, cfg=BACKUPBOX, connected=False):
 
 class DriveWindowTest(unittest.TestCase):
     def test_late_plug_in_saturday_is_no_alert(self):
-        self.assertEqual(at(26, "20:00"), [("info", "drive USB 5TB is off, as planned")])
+        self.assertEqual(at(26, "20:00"), [("info", "backup drive disconnected")])
 
     def test_plugged_in_early_is_fine(self):
         self.assertEqual(at(26, "22:00", connected=True), [])
@@ -44,8 +44,8 @@ class DriveWindowTest(unittest.TestCase):
         self.assertTrue(any(sev == "critical" and "missing or empty" in what for sev, what in found))
 
     def test_ejected_on_schedule_is_no_alert(self):
-        self.assertEqual(at(27, "15:30"), [("info", "drive USB 5TB is off, as planned")])
-        self.assertEqual(at(28, "07:01"), [("info", "drive USB 5TB is off, as planned")])
+        self.assertEqual(at(27, "15:30"), [("info", "backup drive disconnected")])
+        self.assertEqual(at(28, "07:01"), [("info", "backup drive disconnected")])
 
     def test_eject_retry_window_then_warning(self):
         self.assertEqual(at(27, "16:00", connected=True), [])

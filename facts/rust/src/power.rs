@@ -38,6 +38,80 @@ pub fn wake(cfg: &Value, name: &str) -> Value {
     }
 }
 
+fn wake_name_ok(name: &str) -> bool {
+    let b = name.as_bytes();
+    !b.is_empty() && b.len() <= 31 && b[0].is_ascii_alphanumeric() && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+}
+
+/// A LAN broadcast address (or 255.255.255.255): the only places wake-add may point packets at.
+fn wake_broadcast_ok(addr: &str) -> bool {
+    match addr.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.to_string() == addr && !ip.is_loopback() && (ip.is_broadcast() || ip.is_private()),
+        Err(_) => false,
+    }
+}
+
+/// Adds (or updates) one machine in facts.json's wake list, so `wake NAME` works for it: how a machine that joins
+/// with "Power on via Wake-on-LAN" gets listed on the always-on machine that sends the packet. Keeps the old file as
+/// facts.json.before-wake-NAME; changes nothing else in the file. The same as facts.py's wake_add.
+pub fn wake_add(path: &std::path::Path, name: &str, mac: &str, broadcast: &str) -> Value {
+    let mac = mac.to_lowercase().replace('-', ":");
+    if !wake_name_ok(name) {
+        return json!({"error": "bad machine name"});
+    }
+    if magic_packet(&mac).is_none() {
+        return json!({"error": "bad MAC address"});
+    }
+    if !wake_broadcast_ok(broadcast) {
+        return json!({"error": "the broadcast address must be a LAN (private) IPv4 address"});
+    }
+    let (text, mut cfg) = match std::fs::read_to_string(path) {
+        Ok(t) => match serde_json::from_str::<Value>(&t) {
+            Ok(v) => (Some(t), v),
+            Err(_) => return json!({"error": "facts.json is not valid JSON; not changed"}),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, json!({})),
+        Err(e) => return json!({"error": format!("{}: {}", os_error_type(&e), py_os_error(&e, None))}),
+    };
+    let Some(obj) = cfg.as_object_mut() else {
+        return json!({"error": "facts.json's wake list is not an object; not changed"});
+    };
+    let wake = obj.entry("wake").or_insert_with(|| json!({}));
+    let Some(wake) = wake.as_object_mut() else {
+        return json!({"error": "facts.json's wake list is not an object; not changed"});
+    };
+    let old = wake.get(name).and_then(|v| v.as_object()).cloned();
+    if let Some(o) = &old {
+        if o.get("mac").and_then(|v| v.as_str()) == Some(mac.as_str())
+            && o.get("broadcast").and_then(|v| v.as_str()) == Some(broadcast)
+        {
+            return json!({"added": name, "mac": mac, "broadcast": broadcast, "changed": false});
+        }
+    }
+    let mut entry = old.unwrap_or_default();
+    entry.insert("mac".into(), json!(mac));
+    entry.insert("broadcast".into(), json!(broadcast));
+    wake.insert(name.into(), Value::Object(entry));
+    let write = || -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = match &text {
+            Some(t) => {
+                std::fs::write(path.with_file_name(format!("facts.json.before-wake-{name}")), t)?;
+                std::fs::metadata(path)?.permissions().mode() & 0o777
+            }
+            None => 0o600,
+        };
+        let tmp = path.with_file_name("facts.json.new");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&cfg).unwrap_or_default() + "\n")?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+        std::fs::rename(&tmp, path)
+    };
+    match write() {
+        Ok(()) => json!({"added": name, "mac": mac, "broadcast": broadcast, "changed": true}),
+        Err(e) => json!({"error": format!("{}: {}", os_error_type(&e), py_os_error(&e, None))}),
+    }
+}
+
 fn magic_packet(mac: &str) -> Option<Vec<u8>> {
     let parts: Vec<&str> = mac.split(':').collect();
     let ok = parts.len() == 6
@@ -156,6 +230,25 @@ esac
         assert!(power_with(&cfg, "supermicro", "off", t).get("error").is_some()); // never a hard off
         assert!(power_with(&cfg, "supermicro", "cycle", t).get("error").is_some());
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn wake_add_lists_a_machine_and_keeps_the_rest() {
+        let d = std::env::temp_dir().join(format!("wake-add-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let p = d.join("facts.json");
+        fs::write(&p, r#"{"smart": [1], "wake": {"precision": {"mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255"}}}"#).unwrap();
+        assert_eq!(wake_add(&p, "office-pc", "AA-BB-CC-DD-EE-02", "192.168.1.255")["changed"], json!(true));
+        let v: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(v["smart"], json!([1]));
+        assert_eq!(v["wake"]["precision"]["mac"], json!("aa:bb:cc:dd:ee:01"));
+        assert_eq!(v["wake"]["office-pc"], json!({"mac": "aa:bb:cc:dd:ee:02", "broadcast": "192.168.1.255"}));
+        assert!(d.join("facts.json.before-wake-office-pc").exists());
+        assert_eq!(wake_add(&p, "office-pc", "aa:bb:cc:dd:ee:02", "192.168.1.255")["changed"], json!(false));
+        assert!(wake_add(&p, "x", "aa:bb:cc:dd:ee:02", "8.8.8.8").get("error").is_some());
+        assert!(wake_add(&p, "x", "nope", "192.168.1.255").get("error").is_some());
+        assert!(wake_add(&p, "../x", "aa:bb:cc:dd:ee:02", "192.168.1.255").get("error").is_some());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

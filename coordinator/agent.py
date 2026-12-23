@@ -253,7 +253,8 @@ def collect_or_power(m, cfg):
     return f, err
 
 
-UPDATE_WORDS = ("status", "update", "restart", "restart-cancel", "poweroff", "restart-force", "poweroff-force")
+UPDATE_WORDS = ("status", "update", "restart", "restart-cancel", "poweroff", "restart-force", "poweroff-force",
+                "sleep", "sleep-force")
 
 
 def _work_lines(raw):
@@ -407,7 +408,8 @@ def control(cfg, name, word, source="command line"):
         rec.step("action", name, ok, st, input={"action": word, "from": source}, output=out)
         what = {"update": "started updating", "restart": "planned a restart of", "restart-cancel": "cancelled the restart of",
                 "poweroff": "planned a power-off of", "restart-force": "planned a restart (work still running) of",
-                "poweroff-force": "planned a power-off (work still running) of"}[word]
+                "poweroff-force": "planned a power-off (work still running) of", "sleep": "put to sleep:",
+                "sleep-force": "put to sleep (work still running):"}[word]
         rec.finish("done" if ok else "failed", f"{what} {name}" if ok else f"{word} {name} failed: {out['error']}", None)
     return out
 
@@ -496,12 +498,8 @@ def rules(machines_facts, url_results, cfg):
         name = m["name"]
         f = machines_facts.get(name)
         if f is None or "error" in f:
-            if (f or {}).get("power") == "off":   # on-demand machine, switched off on purpose
-                add("info", name, "switched off (on demand)",
-                    "the BMC says it is off; Power on from the dashboard" if m.get("power_via") else
-                    "not answering; it's only on when someone uses it")
-            elif (f or {}).get("power") == "changing":
-                add("info", name, "starting or shutting down", "it was switched on or off a few minutes ago")
+            if (f or {}).get("power") in ("off", "changing"):   # on-demand machine: off, starting or shutting down on purpose
+                add("info", name, "on demand")
             else:
                 add("critical", name, "unreachable", (f or {}).get("error"))
             continue
@@ -580,7 +578,7 @@ def rules(machines_facts, url_results, cfg):
                     add("critical", name, f"{label} not connected", "backups are kept on it: they will fail until it's back"
                         + (f" (it should be attached {window})" if window else ""))
                 elif d.get("name") in m.get("backup_drives", []):
-                    add("info", name, f"{label} is off, as planned", f"attached {window}")
+                    add("info", name, "backup drive disconnected")   # as planned: it's attached for the weekly backups
                 else:
                     add("info", name, f"{label} not connected")
             elif d.get("state") == "ok":
@@ -635,6 +633,34 @@ def rules(machines_facts, url_results, cfg):
             elif u["cert_days_left"] <= t["cert_warn_days"]:
                 add("warning", None, f"{u['name']} certificate expires in {u['cert_days_left']} days")
     out.sort(key=lambda x: (SEVERITY_ORDER[x["severity"]], x["machine"] or "", x["what"]))
+    return out
+
+
+def drive_rules(drives):
+    """Drive health from Beszel (beszel.drives): failed self-check, bad sectors, NVMe wear and errors, heat."""
+    out = []
+    for d in drives or []:
+        def add(sev, what, detail):
+            out.append({"severity": sev, "machine": d["machine"], "what": f"{d['model']} {what}", "detail": detail})
+        a = d["attrs"]
+        num = lambda k: a.get(k) if isinstance(a.get(k), (int, float)) else 0   # noqa: E731
+        if d.get("state") and str(d["state"]).upper() not in ("PASSED", "OK"):
+            add("critical", "says it is failing", f"its own health check reports {d['state']}: copy what's on it now")
+        bad = {k: num(k) for k in ("Reallocated_Sector_Ct", "Current_Pending_Sector", "Offline_Uncorrectable")}
+        if any(bad.values()):
+            add("critical" if bad["Current_Pending_Sector"] or bad["Offline_Uncorrectable"] or
+                bad["Reallocated_Sector_Ct"] >= 100 else "warning", "has bad sectors",
+                ", ".join(f"{k.replace('_', ' ').lower()} {v}" for k, v in bad.items() if v))
+        if num("MediaErrors"):
+            add("warning", "has media errors", f"{num('MediaErrors')} so far")
+        used = num("PercentageUsed")
+        if used >= 80:
+            add("critical" if used >= 95 else "warning", "is wearing out", f"{used}% of its rated writes used")
+        if "AvailableSpare" in a and num("AvailableSpare") <= num("AvailableSpareThreshold"):
+            add("critical", "is out of spare blocks", f"spare {num('AvailableSpare')}%")
+        hot = 70 if d.get("type") == "nvme" else 55
+        if isinstance(d.get("temp"), (int, float)) and d["temp"] >= hot:
+            add("warning", "is running hot", f"{d['temp']} °C")
     return out
 
 
@@ -817,6 +843,11 @@ def _server_check(cfg, rec):
 
     st = start()
     findings = rules(machines_facts, url_results, cfg)
+    try:
+        import beszel   # drive health from the Beszel agents (None when Beszel isn't set up or can't be reached)
+        findings += drive_rules(beszel.drives(cfg))
+    except Exception as e:   # never let it stop the check
+        rec.step("note", None, False, start(), output=f"drive health not read: {e}")
     for f in findings:
         rec.finding(f)
     rec.step("rules", None, True, st, output=findings)
@@ -1241,14 +1272,18 @@ def main():
     rm = sub.add_parser("room", help="the dashboard's Room: show [-n N], say [--as NAME] (text on stdin), serve (the laptop's end)")
     rm.add_argument("action", choices=("show", "say", "serve"))
     rm.add_argument("-n", type=int, default=30)
-    rm.add_argument("--as", dest="name", default="claude")
+    rm.add_argument("--as", dest="name", default=None, help="who is speaking (default: the room's captain Claude)")
     rm.add_argument("--after", type=int, default=-1)
+    rm.add_argument("--json", action="store_true", help="show: one JSON object per line (id, at, author, kind, text)")
     iv = sub.add_parser("invite", help="one-command join: print a line to run on a new machine (join.py)")
     iv.add_argument("name", help="the machine's name on the dashboard, e.g. office-pc")
     iv.add_argument("--updates", action="store_true", help="also install the Update now / Restart buttons (Debian)")
     iv.add_argument("--minutes", type=int, default=15)
     iv.add_argument("--port", type=int, default=8791)
     iv.add_argument("--address", help="the coordinator's tailnet address (default: dashboard.listen)")
+    iv.add_argument("--on-demand", action="store_true", help="switched on only when needed: off is normal")
+    iv.add_argument("--wake-via", metavar="MACHINE", help="Power on by Wake-on-LAN, sent by this always-on machine")
+    iv.add_argument("--sleep", action="store_true", help="a Sleep button (needs --updates)")
     s = sub.add_parser("show")
     s.add_argument("run_id", type=int)
     a = ap.parse_args()
@@ -1285,8 +1320,18 @@ def main():
             except Exception as e:
                 return f"{type(e).__name__}: {e}"
 
+        def add_wake(via, name, mac, broadcast):
+            cfg = json.loads(Path(a.config).read_text())
+            m = next((m for m in cfg["machines"] if m.get("name") == via), None)
+            try:
+                out = collect(m, cfg, word=f"wake-add {name} {mac} {broadcast}")
+            except Exception as e:
+                return f"{type(e).__name__}: {e}"[:200]
+            return None if "added" in out else str(out.get("error") or out)[:200]
+
         ok = join.invite(Path(a.config), a.name, updates=a.updates, minutes=a.minutes, port=a.port,
-                         address=a.address, check=first_read)
+                         address=a.address, check=first_read, add_wake=add_wake,
+                         power={"on_demand": a.on_demand, "wake_via": a.wake_via, "sleep": a.sleep})
         sys.exit(0 if ok else 1)
     if a.cmd == "setup-telegram":
         setup_telegram(Path(a.config))
@@ -1314,6 +1359,7 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import room
         con = room.connect(DATA / "room.db")
+        a.name = a.name or room.CAPTAIN
         if a.action == "say":
             if not room.NAME.fullmatch(a.name) or a.name == "you":
                 sys.exit("that name can't post here")
@@ -1321,6 +1367,9 @@ def main():
         elif a.action == "serve":   # the laptop's workers/room_agent.py holds this open
             cfg = json.loads(Path(a.config).read_text()) if Path(a.config).is_file() else {}
             room.serve(con, [k.lower() for k in cfg.get("room") or {}], a.after)
+        elif a.json:
+            for m in room.messages(con)[-a.n:]:
+                print(json.dumps({k: m[k] for k in ("id", "at", "author", "kind", "text")}, ensure_ascii=False))
         else:
             for m in room.messages(con)[-a.n:]:
                 print(f"{m['at'][5:16].replace('T', ' ')}  {m['author']}: {m['text']}")

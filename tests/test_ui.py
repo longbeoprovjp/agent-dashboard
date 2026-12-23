@@ -24,8 +24,9 @@ class NotesTest(unittest.TestCase):
     def setUp(self):
         st = {"state": "ok", "title": "All good", "critical": 1, "warnings": 0, "hidden": [], "server_check": None,
               "problems": [("critical", "hub", "disk full", "99%", 2, ago(hours=3)),
-                           ("info", "nas", "switched off (on demand)", "it's only on when someone uses it", 4, ago(days=1)),
-                           ("info", "ghost", "drive off, as planned", "", 1, ago(hours=1))]}
+                           ("info", "nas", "on demand", None, 4, ago(days=1)),
+                           ("info", "nas", "backup drive disconnected", None, 1, ago(hours=1)),
+                           ("info", "ghost", "backup drive disconnected", None, 1, ago(hours=1))]}
         for name, fake in (("overall_status", lambda con, jobs=None: st), ("hidden_problems", lambda: {})):
             p = unittest.mock.patch.object(dash_pages, name, fake)
             p.start()
@@ -34,12 +35,13 @@ class NotesTest(unittest.TestCase):
     def test_planned_notes_go_on_the_cards(self):
         top = "".join(dash_pages.status_top(None, ["server-check"], {"hub", "nas"}))
         self.assertIn("disk full", top)                       # a real problem stays in the table
-        self.assertNotIn("switched off (on demand)", top)     # nas is on the page: its card says it
-        self.assertIn("drive off, as planned", top)           # ghost has no card here: kept in the table
+        self.assertNotIn("on demand", top)                    # nas is on the page: its card says it
+        self.assertIn("ghost", top)                           # ghost has no card here: kept in the table
         notes = dash_pages.planned_notes(None, {"hub", "nas"})
         self.assertEqual(list(notes), ["nas"])
         html = dash_pages.plan_block(notes["nas"])
-        self.assertIn("switched off (on demand) · it&#x27;s only on", html.replace("'", "&#x27;"))
+        self.assertNotIn("on demand", html)                   # the badge says "on demand"; no extra line
+        self.assertIn("backup drive disconnected</span>", html)   # short, no schedule after it
 
 
 class HistoryTest(unittest.TestCase):

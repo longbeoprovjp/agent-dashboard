@@ -381,6 +381,16 @@ def set_reports(cfg, raw):
         cfg.pop("reports", None)
 
 
+def wake_senders(cfg):
+    """Machines that can send a Wake-on-LAN packet for a new one: always on (not switched on through another machine)
+    and reached over the facts SSH key (their
+    facts.py lists it with wake-add). Ones already sending for another machine first: they're known to be on the LAN."""
+    ms = [m for m in cfg.get("machines") or [] if isinstance(m, dict) and m.get("name") and m.get("ssh")
+          and not any(m.get(k) for k in ("on_demand", "power_via", "wake_via", "tailcat", "local", "jump"))]
+    used = {m.get("wake_via") for m in cfg.get("machines") or [] if isinstance(m, dict)}
+    return [m["name"] for m in sorted(ms, key=lambda m: m["name"] not in used)]
+
+
 def panel_data(cfg):
     """What the page's side panel needs: the shortcuts and each machine's editable options (and what is locked)."""
     machines = []
@@ -400,6 +410,7 @@ def panel_data(cfg):
             **{k: bool(m.get(k)) for k in FLAGS}, **{k: list(m.get(k) or []) for k in LISTS},
         })
     return {"shortcuts": [s for s in cfg.get("shortcuts") or [] if isinstance(s, dict)], "machines": machines,
+            "wake_senders": wake_senders(cfg),
             "flags": FLAG_TEXT, "lists": LISTS}
 
 
@@ -422,18 +433,27 @@ class Invite:
                         self.lines.append(line.rstrip("\n"))
         proc.wait()
 
-    def start(self, cfg_path, name, updates=False, minutes=15):
+    def start(self, cfg_path, name, updates=False, minutes=15, on_demand=False, wake_via=None, sleep=False):
         name = _text(name, "name", 31, required=True)
         if not NAME_RE.match(name):
             raise SettingsError("name: lower-case letters, digits and dashes (e.g. office-pc)")
         cfg, _ = load(cfg_path)
         if name in machine_names(cfg):
             raise SettingsError(f"there is already a machine called {name}")
+        wake_via = wake_via or None
+        if (wake_via or sleep) and not on_demand:
+            raise SettingsError("Power on and Sleep are for an on-demand machine")
+        if wake_via and wake_via not in wake_senders(cfg):
+            raise SettingsError(f"{wake_via} can't send Wake-on-LAN: pick an always-on machine reached over SSH")
+        if sleep and not updates:
+            raise SettingsError("the Sleep button needs the Update buttons (their sudo rule)")
+        power = (["--on-demand"] if on_demand else []) + (["--wake-via", wake_via] if wake_via else []) + (
+            ["--sleep"] if sleep else [])
         with self.lock:
             if self.proc and self.proc.poll() is None:
                 raise SettingsError(f"an invite for {self.name} is still open: cancel it first")
             cmd = [sys.executable, "-I", str(ROOT / "coordinator" / "agent.py"), "--config", str(cfg_path),
-                   "invite", name, "--minutes", str(int(minutes))] + (["--updates"] if updates else [])
+                   "invite", name, "--minutes", str(int(minutes))] + (["--updates"] if updates else []) + power
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                          stdin=subprocess.DEVNULL, cwd=ROOT)
             self.name, self.lines, self.started = name, [], time.time()
@@ -464,7 +484,8 @@ class Invite:
                 state = "expired"
             else:
                 state = "failed"
-            return {"state": state, "name": self.name, "command": cmd, "result": joined,
+            notes = [l.strip()[len("note: "):] for l in self.lines if l.strip().startswith("note: ")]
+            return {"state": state, "name": self.name, "command": cmd, "result": joined, "notes": notes,
                     "log": text[-1500:] if state in ("failed", "joined-check-failed") else None}
 
     def cancel(self):
@@ -487,7 +508,9 @@ def handle(cfg_path, req, invite=INVITE):
     what = req.get("what")
     try:
         if what == "invite":
-            return 200, invite.start(cfg_path, req.get("name"), updates=req.get("updates") is True)
+            return 200, invite.start(cfg_path, req.get("name"), updates=req.get("updates") is True,
+                                     on_demand=req.get("on_demand") is True, wake_via=_text(req.get("wake_via"), "wake via", 31),
+                                     sleep=req.get("sleep") is True)
         if what == "invite-cancel":
             return 200, invite.cancel()
         if what == "test-alert":

@@ -10,6 +10,8 @@ temperatures, containers without the DNS check, backup logs) for the home dashbo
 `facts security` prints only the security section (SSH logins from the journal, firewall counters), when facts.json
 turns it on: {"security": {"firewall": true}} (firewall needs install-relay-watch.sh).
 `facts leftovers` prints sizes of things that pile up (Docker leftovers, old copies, logs) for the quarterly report.
+`facts wake NAME` sends a Wake-on-LAN packet to a machine in facts.json's "wake" list; `facts wake-add NAME MAC
+BROADCAST` adds one there (the only write: a machine joining with Wake-on-LAN through this one; backup kept).
 
 Optional settings: facts.json next to this file, e.g. {"backup_logs": [{"name": "apps", "path":
 "~/apps-weekly.log", "max_age_hours": 192, "lock": "~/backup/.lock"}], "smart": [{"name": "USB drive", "device":
@@ -582,6 +584,54 @@ def wake(cfg, name):
     return {"sent": name, "mac": mac}
 
 
+WAKE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,30}$")
+
+
+def wake_broadcast_ok(addr):
+    """A LAN broadcast address (or 255.255.255.255): the only places wake-add may point packets at."""
+    import ipaddress
+    try:
+        ip = ipaddress.IPv4Address(addr)
+    except ValueError:
+        return False
+    return str(ip) == addr and (ip == ipaddress.IPv4Address("255.255.255.255") or ip.is_private) and not ip.is_loopback
+
+
+def wake_add(path, name, mac, broadcast):
+    """Adds (or updates) one machine in facts.json's wake list, so `wake NAME` works for it: how a machine that joins
+    with "Power on via Wake-on-LAN" gets listed on the always-on machine that sends the packet. Keeps the old file
+    as facts.json.before-wake-NAME; changes nothing else in the file."""
+    mac = str(mac).lower().replace("-", ":")
+    if not WAKE_NAME.match(name):
+        return {"error": "bad machine name"}
+    if not MAC.match(mac):
+        return {"error": "bad MAC address"}
+    if not wake_broadcast_ok(broadcast):
+        return {"error": "the broadcast address must be a LAN (private) IPv4 address"}
+    try:
+        text = path.read_text()
+        cfg = json.loads(text)
+    except FileNotFoundError:
+        text, cfg = None, {}
+    except ValueError:
+        return {"error": "facts.json is not valid JSON; not changed"}
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("wake", {}), dict):
+        return {"error": "facts.json's wake list is not an object; not changed"}
+    entry = {"mac": mac, "broadcast": broadcast}
+    old = cfg.get("wake", {}).get(name)
+    if isinstance(old, dict) and {k: old.get(k) for k in entry} == entry:
+        return {"added": name, "mac": mac, "broadcast": broadcast, "changed": False}
+    cfg.setdefault("wake", {})[name] = {**(old if isinstance(old, dict) else {}), **entry}
+    if text is not None:
+        backup = path.with_name(f"{path.name}.before-wake-{name}")
+        backup.write_text(text)
+    tmp = path.with_name(path.name + ".new")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n")
+    os.chmod(tmp, 0o600 if text is None else path.stat().st_mode & 0o777)
+    os.replace(tmp, path)
+    return {"added": name, "mac": mac, "broadcast": broadcast, "changed": True}
+
+
 def power(cfg, name, action):
     """IPMI power for a machine named in facts.json, through its BMC with an operator-only account (it can switch
     power, nothing else): "status", "on", or "soft" (a press of the power button: the OS shuts down cleanly; the
@@ -678,6 +728,10 @@ def main():
     words = (os.environ.get("SSH_ORIGINAL_COMMAND") or " ".join(sys.argv[1:])).split()
     if words[:1] == ["wake"]:
         json.dump(wake(cfg, words[1] if len(words) > 1 else ""), sys.stdout)
+        sys.stdout.write("\n")
+        return
+    if words[:1] == ["wake-add"]:
+        json.dump(wake_add(HERE / "facts.json", *(words[1:4] + ["", "", ""])[:3]), sys.stdout)
         sys.stdout.write("\n")
         return
     if words[:1] == ["power"]:

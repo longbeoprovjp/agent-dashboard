@@ -22,6 +22,7 @@ ICONS = {
     "server": '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/> <rect width="20" height="8" x="2" y="14" rx="2" ry="2"/> <line x1="6" x2="6.01" y1="6" y2="6"/> <line x1="6" x2="6.01" y1="18" y2="18"/>',
     "globe": '<circle cx="12" cy="12" r="10"/> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/> <path d="M2 12h20"/>',
     "archive": '<rect width="20" height="5" x="2" y="3" rx="1"/> <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/> <path d="M10 12h4"/>',
+    "user": '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/> <circle cx="12" cy="7" r="4"/>',
     "shield-check": '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="m9 12 2 2 4-4"/>',
     "triangle-alert": '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/> <path d="M12 9v4"/> <path d="M12 17h.01"/>',
     "circle-check": '<circle cx="12" cy="12" r="10"/> <path d="m16 9-5.5 5.5L8 12"/>',
@@ -73,6 +74,8 @@ nav a { text-decoration:none; color:var(--muted); padding:8px 12px; border-radiu
 nav a:hover { background:var(--soft); color:var(--fg) }
 nav a.on { background:none; color:var(--accent); font-weight:600; border-radius:0; box-shadow:inset 0 -2px 0 var(--accent) }
 #live { margin-left:auto; font-size:12.5px }
+.who { font-size:12.5px; display:inline-flex; gap:6px; align-items:center; white-space:nowrap }
+.who svg { width:14px; height:14px }
 main { max-width:1240px; margin:0 auto; padding:24px 24px 64px }
 h1 { font-size:20px; font-weight:600; margin:0 0 14px }
 h2 { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:32px 0 12px; display:flex; gap:8px; align-items:center }
@@ -168,7 +171,6 @@ h2 .btns.all, .banner .btns.all { margin-left:auto; font-weight:400 }
 @media (max-width:900px) { .dwrap { grid-template-columns:1fr } .toc { position:static; flex-direction:row; flex-wrap:wrap } }
 tr.folded td { color:var(--muted); font-size:12.5px }
 table.runs td:nth-child(2), table.runs td:nth-child(3) { white-space:nowrap }
-.machine:not(.off) .plan[data-off] { display:none }
 .carousel .mcard { display:flex; flex-direction:column; gap:10px; min-width:0 }
 .carousel .mcard .head b { font-size:16px }
 .carousel .mcard .head .badge { margin-left:auto }
@@ -176,6 +178,56 @@ table.runs td:nth-child(2), table.runs td:nth-child(3) { white-space:nowrap }
 .carousel .mcard .upd { margin:0; padding-top:10px; border-top:1px solid var(--line) }
 .carousel .mcard .upd .btns { flex-wrap:wrap }
 .carousel .mcard .meters .m { grid-template-columns:56px 1fr 44px }
+.meters .m.net { grid-template-columns:56px 1fr } .meters .m.net .nt { color:var(--fg); text-align:right; white-space:nowrap }
+.mcard .bz { border-top:1px solid var(--line); padding-top:8px }
+.mcard .bzh { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px }
+.mcard .acs { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px }
+.mcard .ac .ach { display:flex; flex-direction:column; font-size:11.5px; line-height:1.3; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.mcard .ac .ach .muted { font-size:10.5px }
+.mcard .ac .ach span:first-child { color:var(--fg) }
+.mcard .ac svg { display:block; width:100%; height:34px; margin-top:2px }
+.mcard .ac .ln { stroke:var(--c); stroke-width:1.5; stroke-linejoin:round }
+.mcard .ac .fill { fill:color-mix(in srgb, var(--c) 22%, transparent) }
+.mcard .ac.cpu { --c:var(--accent) } .mcard .ac.mem { --c:#a77bf3 } .mcard .ac.net { --c:var(--ok) }
+.mcard.off .bz { display:none }
+/* Backups tab (dash_backups.py), after Backrest: list on the left, the chosen backup on the right */
+.bk-bts { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; margin-bottom:14px }
+.bk-bts.top { grid-template-columns:repeat(3, minmax(0, 1fr)) }
+.bk-bt .bk-bt-v { font-size:20px; font-weight:600; margin:2px 0; font-variant-numeric:tabular-nums }
+.bk-bt.bad { border-top:3px solid var(--crit) } .bk-bt.ok { border-top:3px solid var(--ok) }
+.bk-bwrap { display:grid; grid-template-columns:290px minmax(0, 1fr); gap:16px; align-items:start }
+.bk-bl { position:sticky; top:16px; display:flex; flex-direction:column; gap:2px; background:var(--card);
+  border:1px solid var(--line); border-radius:var(--radius); padding:8px; box-shadow:var(--shadow) }
+.bk-bl-group { display:flex; gap:6px; align-items:center; font-size:11.5px; text-transform:uppercase; letter-spacing:.04em;
+  color:var(--muted); padding:10px 8px 4px }
+.bk-bl-item { display:grid; grid-template-columns:10px 1fr auto; gap:9px; align-items:center; padding:7px 8px; border-radius:6px;
+  color:var(--fg); text-decoration:none }
+.bk-bl-item:hover { background:var(--soft) }
+.bk-bl-item.on { background:color-mix(in srgb, var(--accent) 14%, transparent) }
+.bk-bl-name { display:flex; flex-direction:column; min-width:0; font-size:13.5px; line-height:1.3 }
+.bk-bl-name .small { font-size:11.5px }
+.bk-sdot { width:9px; height:9px; border-radius:50%; background:var(--ok) }
+.bk-sdot.failed, .bk-sdot.late { background:var(--crit) } .bk-sdot.running { background:var(--warn-solid) } .bk-sdot.info { background:var(--muted) }
+.bk-bl-dots { display:flex; gap:3px }
+.bk-bd { display:block; width:7px; height:16px; border-radius:2px; background:var(--ok); opacity:.85 }
+.bk-bd.failed { background:var(--crit) } .bk-bd.none { background:var(--line); opacity:.6 }
+.bk-bdetail { display:flex; flex-direction:column; gap:14px; min-width:0 }
+.bk-bdetail .bk-bts { margin:0 }
+.bk-title { font-size:20px; font-weight:600; margin:0 0 4px; display:flex; gap:10px; align-items:center }
+.bk-bdetail .sub { font-weight:600; margin-bottom:10px }
+.bk-bchart { display:flex; gap:10px; align-items:flex-end; height:150px; padding-top:4px }
+.bk-bcol { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; min-width:0 }
+.bk-bbar { width:100%; max-width:46px; border-radius:4px 4px 0 0; background:linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 55%, transparent)) }
+.bk-bbar.failed { background:var(--crit) }
+.bk-bval { font-size:11px; color:var(--muted); margin-bottom:3px; white-space:nowrap }
+.bk-bday { font-size:11px; color:var(--muted); margin-top:4px; white-space:nowrap }
+.bk-ops { display:flex; flex-direction:column }
+.bk-op { display:grid; grid-template-columns:20px 1fr; gap:10px; padding:10px 2px; border-top:1px solid var(--line) }
+.bk-op:first-child { border-top:0 }
+.bk-op > .i { color:var(--ok); margin-top:2px } .bk-op.failed > .i { color:var(--crit) }
+.bk-op-text { margin-top:2px; overflow-wrap:anywhere }
+@media (max-width:1000px) { .bk-bwrap { grid-template-columns:1fr } .bk-bl { position:static } .bk-bts { grid-template-columns:1fr 1fr } }
+.list-view .mcard .acs, [data-view="list"] .mcard .acs { grid-template-columns:repeat(3, minmax(90px, 160px)) }
 .carousel .mmore summary { list-style:none; cursor:pointer; color:var(--accent); font-weight:500; font-size:13px;
   display:flex; align-items:center; gap:6px }
 .carousel .mmore summary::-webkit-details-marker { display:none }
@@ -311,14 +363,14 @@ APP_JS = """(function () {
         card.classList.toggle("off", !m.up && !!m.off);
         var up = card.querySelector("[data-up]");
         if (up) {
-          up.textContent = m.up ? "up" : m.off ? "off" : "down";
+          up.textContent = m.up ? "up" : m.off ? "on demand" : "down";
           up.className = "badge " + (m.up ? "up" : m.off ? "info" : "down");
         }
         var pw = card.querySelector("[data-pwr]");
         if (pw) pw.hidden = !m.off && !pw._starting;
         if (pw && m.up) { pw._starting = false; pw.hidden = true; }
-        if (!m.up) { if (m.off) put(card, "sub", "switched off"); return; }
-        ["sub", "cpu_pct", "load_1m", "mem_used_gb", "mem_total_gb", "mem_used_pct", "drives", "ai_gpu", "disk_used_pct", "disk_free_gb", "temp_max_f",
+        if (!m.up) { if (m.off) put(card, "sub", "on demand"); return; }
+        ["sub", "net_down", "net_up", "cpu_pct", "load_1m", "mem_used_gb", "mem_total_gb", "mem_used_pct", "drives", "ai_gpu", "disk_used_pct", "disk_free_gb", "temp_max_f",
          "containers_running", "containers_total", "ai_gpu_use", "ai_gpu_temp_f", "ai_gpu_w", "ai_vram_used", "ai_vram_total",
          "ai_models", "ai_in", "ai_out", "ai_requests", "ai_tok_s"].forEach(function (k) { put(card, k, m[k]); });
         card.querySelectorAll("[data-bar]").forEach(function (bar) {
@@ -433,6 +485,8 @@ APP_JS = """(function () {
       box.querySelector('[data-act="restart-cancel"]').textContent = d.shutdown_mode === "poweroff" ? "Cancel power off" : "Cancel restart";
       var po = box.querySelector('[data-act="poweroff"]');
       if (po) { po.hidden = !!d.restart_at; po.disabled = box._off; }
+      var sl = box.querySelector('[data-act="sleep"]');
+      if (sl) { sl.hidden = !!d.restart_at; sl.disabled = box._off; }
       box._restart = !!d.restart_at; box._busy = d.busy && !d.restart_at;
       refreshAll();
       clearTimeout(box._poll);
@@ -464,7 +518,7 @@ APP_JS = """(function () {
   function askWork(box, action, work) {
     var old = box.querySelector(".workask");
     if (old) old.remove();
-    var verb = action === "poweroff" ? "Power off" : "Restart";
+    var verb = action === "poweroff" ? "Power off" : action === "sleep" ? "Sleep" : "Restart";
     var ask = document.createElement("div");
     ask.className = "workask";
     var head = document.createElement("b");
@@ -502,11 +556,12 @@ APP_JS = """(function () {
       b.addEventListener("click", function () {
         if (b.dataset.act === "restart" && !confirmed(b, "Restart " + box.dataset.upd + "?")) return;
         if (b.dataset.act === "poweroff" && !confirmed(b, "Switch " + box.dataset.upd + " off?")) return;
+        if (b.dataset.act === "sleep" && !confirmed(b, "Put " + box.dataset.upd + " to sleep?")) return;
         b.disabled = true;
         var action = b.dataset.act;
         send(box, action).then(function (d) {
           reset(b, plain);
-          if (d && Array.isArray(d.work) && d.work.length && (action === "restart" || action === "poweroff")) askWork(box, action, d.work);
+          if (d && Array.isArray(d.work) && d.work.length && (action === "restart" || action === "poweroff" || action === "sleep")) askWork(box, action, d.work);
         });
       });
     });

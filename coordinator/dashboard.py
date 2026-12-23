@@ -46,7 +46,8 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dash_assets import APP_JS  # noqa: E402
-from dash_base import DATA, esc, page, read_choices, read_look, ROOT  # noqa: E402
+from dash_base import DATA, esc, page, read_choices, read_look, ROOT, set_viewer  # noqa: E402
+from dash_backups import backups_page  # noqa: E402
 from dash_board import board_feed, board_page, pulse_strip  # noqa: E402
 from dash_live import (  # noqa: E402
     ai_numbers, calendar_summary, check_running, machine_tile, machines_summary, power_action, power_state, room_con,
@@ -60,6 +61,7 @@ from dash_pages import (  # noqa: E402
 )
 from dash_room import room_feed, room_item, room_page  # noqa: E402,F401
 from dash_settings import SETTINGS_JS, settings_page  # noqa: E402
+from dash_tour import DRIVER_JS, TOUR_JS  # noqa: E402
 import settings as settings_mod  # noqa: E402
 
 
@@ -105,6 +107,17 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "agent-dashboard"
     sys_version = ""
 
+    def ts_user(self):
+        """The Tailscale user behind this request, or None. `tailscale serve` (the https address) adds
+        Tailscale-User-Login/-Name; those headers are believed only when the connection comes from this machine itself
+        (where serve runs), never from another device, which could write them by hand."""
+        if self.client_address[0] not in self.server.proxy_addrs:
+            return None
+        login = self.headers.get("Tailscale-User-Login", "").strip()
+        if not login:
+            return None
+        return {"login": login[:120], "name": self.headers.get("Tailscale-User-Name", "").strip()[:60]}
+
     def query(self, key, default=""):
         return (parse_qs(urlsplit(self.path).query).get(key) or [default])[0]
 
@@ -112,6 +125,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path.rstrip("/") or "/"
         read_choices(self.headers.get("Cookie"))
         read_look(self.server.config_path)
+        set_viewer(self.ts_user())
         try:
             if path == "/":
                 self.send(200, summary_page(self.server.config_path))
@@ -131,10 +145,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, room_feed(self.server.config_path, self.query("t", "all")))
             elif path == "/shortcuts":
                 self.send(200, shortcuts_page(self.server.config_path))
+            elif path == "/backups":
+                self.send(200, backups_page(self.server.config_path, self.query("b")))
             elif path == "/settings" or path.startswith("/settings/"):
                 self.send(200, settings_page(self.server.config_path, path[len("/settings/"):]))
             elif path == "/static/settings.js":
                 self.send(200, SETTINGS_JS, "text/javascript; charset=utf-8")
+            elif path == "/static/tour.js":
+                self.send(200, TOUR_JS, "text/javascript; charset=utf-8")
+            elif path == "/static/vendor/driver.js":
+                self.send(200, DRIVER_JS, "text/javascript; charset=utf-8")
             elif path == "/api/settings/data":
                 cfg, v = settings_mod.load(self.server.config_path)
                 self.send(200, json.dumps({**settings_mod.panel_data(cfg), "version": v}), "application/json")
@@ -197,10 +217,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, json.dumps(out), "application/json")
         if path not in ("/api/updates", "/api/check", "/api/hide", "/api/power", "/api/room", "/api/settings"):
             return self.send(404, json.dumps({"error": "not found"}), "application/json")
-        if host not in self.server.hosts or origin != f"http://{host}" or \
+        if host not in self.server.hosts or origin not in (f"http://{host}", f"https://{host}") or \
                 self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
             sys.stderr.write(f"{self.address_string()} refused POST: host={host!r} origin={origin!r}\n")
             return self.send(403, json.dumps({"error": "only from the dashboard page itself"}), "application/json")
+        if self.server.owners:    # config "dashboard": {"owners": [Tailscale logins]}: only they may press buttons
+            who = self.ts_user()
+            if not who or who["login"].lower() not in self.server.owners:
+                sys.stderr.write(f"{self.address_string()} refused POST {path}: not an owner ({who and who['login']!r})\n")
+                return self.send(403, json.dumps({"error": "buttons work only for the owner, from the dashboard's "
+                                                  "Tailscale (https) address"}), "application/json")
         try:
             n = int(self.headers.get("Content-Length") or 0)
             req = json.loads(self.rfile.read(min(n, 16384)) or b"{}")   # a room message is up to 4,000 chars
@@ -275,6 +301,9 @@ def main():
     srv.allow_origins = set(cfg.get("allow_origins", []))   # pages that may read /api/machines from the browser
     # addresses this page is opened at: the only Hosts/Origins the update buttons accept (add names in "hostnames")
     srv.hosts = {f"{host}:{port}", *cfg.get("hostnames", [])}
+    # tailscale serve connects from this machine: its listen address, or loopback
+    srv.proxy_addrs = {host, "127.0.0.1", "::1"}
+    srv.owners = {o.strip().lower() for o in cfg.get("owners", []) if isinstance(o, str) and o.strip()}
     if (full.get("alerts") or {}).get("dashboard_url"):
         srv.hosts.add(urlsplit(full["alerts"]["dashboard_url"]).netloc)
     print(f"dashboard on http://{host}:{port}/ (data: {DATA / 'agent.db'})", flush=True)
