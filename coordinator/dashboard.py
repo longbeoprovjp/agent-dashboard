@@ -26,6 +26,11 @@ cached for a few seconds; the home dashboard reads it.
 POST /api/wake: for programs, not the page (Open WebUI's Wake button on backupbox). Bearer token from config "wake_api"
 token_file, only the machines in its "machines" list, {"machine": name, "action": "on" | "status"}; "on" goes through
 the same power_action as the Power on button, at most once per machine every 2 minutes.
+Disks tab (/disks, dash_disks.py; POST /api/disk, same page-only and owner rules): each machine's disk scan, what
+grew, and the clean-up suggestions; Scan now, Clean up, Put back and Delete now go to the machine's facts program
+(`disk ...`), which checks every rule again. GET /api/disk/status?m=: whether a scan started here still runs.
+GET /api/disk/settings?m= (owner) and POST /api/disk action "settings": the machine's clean-up switch and protected
+folders (facts.json "disk"), from the machine panel in Settings.
 /api/status: the overview's verdict (all good / how many critical and warnings, up to 3 problems), from stored results.
 Standard library only.
 """
@@ -47,7 +52,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dash_assets import APP_JS  # noqa: E402
 from dash_base import DATA, esc, page, read_choices, read_look, ROOT, set_viewer  # noqa: E402
+import dash_login  # noqa: E402
 from dash_backups import backups_page  # noqa: E402
+import dash_disks  # noqa: E402
 from dash_board import board_feed, board_page, pulse_strip  # noqa: E402
 from dash_live import (  # noqa: E402
     ai_numbers, calendar_summary, check_running, machine_tile, machines_summary, power_action, power_state, room_con,
@@ -118,6 +125,27 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return {"login": login[:120], "name": self.headers.get("Tailscale-User-Name", "").strip()[:60]}
 
+    def via_serve(self):
+        """Came through `tailscale serve` (the https address) on this machine."""
+        return self.client_address[0] in self.server.proxy_addrs
+
+    def password_session(self):
+        """Signed in with the dashboard password (dash_login): believed only through the https address."""
+        return self.via_serve() and dash_login.session_ok(self.headers.get("Cookie"))
+
+    def is_owner(self):
+        """May press buttons: anyone when "owners" isn't set; else an owner's Tailscale login, or the password."""
+        if not self.server.owners:
+            return True
+        who = self.ts_user()
+        return bool(who and who["login"].lower() in self.server.owners) or self.password_session()
+
+    def viewer_info(self):
+        who, by_password = self.ts_user(), self.password_session()
+        if by_password:
+            return {**(who or {"login": "", "name": ""}), "via": "password"}
+        return who
+
     def query(self, key, default=""):
         return (parse_qs(urlsplit(self.path).query).get(key) or [default])[0]
 
@@ -125,9 +153,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path.rstrip("/") or "/"
         read_choices(self.headers.get("Cookie"))
         read_look(self.server.config_path)
-        set_viewer(self.ts_user())
+        owner = self.is_owner()
+        set_viewer(self.viewer_info(), owner=owner,
+                   sign_in=path if not owner and self.via_serve() and dash_login.stored_hash(self.server.config_path) else "")
         try:
-            if path == "/":
+            if path == "/login":
+                self.send(200, self.login_page())
+            elif path == "/":
                 self.send(200, summary_page(self.server.config_path))
             elif path == "/board":
                 self.send(200, board_page(self.server.config_path))
@@ -149,6 +181,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, backups_page(self.server.config_path, self.query("b")))
             elif path == "/settings" or path.startswith("/settings/"):
                 self.send(200, settings_page(self.server.config_path, path[len("/settings/"):]))
+            elif path == "/disks":
+                self.send(200, dash_disks.disks_page(self.server.config_path,
+                                                     {k: self.query(k) for k in ("m", "v", "p", "since")}))
+            elif path == "/static/disks.js":
+                self.send(200, dash_disks.JS, "text/javascript; charset=utf-8")
+            elif path == "/api/disk/status":
+                self.send(200, json.dumps(dash_disks.status(self.query("m"))), "application/json")
+            elif path == "/api/disk/settings":
+                # folder names: the owner only, like the Disks tab's Browse view
+                out = dash_disks.disks.settings(self.server.config_path, self.query("m")) if owner else \
+                    {"error": "only the owner sees a machine's disk settings"}
+                self.send(200, json.dumps(out), "application/json")
             elif path == "/static/settings.js":
                 self.send(200, SETTINGS_JS, "text/javascript; charset=utf-8")
             elif path == "/static/tour.js":
@@ -157,7 +201,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, DRIVER_JS, "text/javascript; charset=utf-8")
             elif path == "/api/settings/data":
                 cfg, v = settings_mod.load(self.server.config_path)
-                self.send(200, json.dumps({**settings_mod.panel_data(cfg), "version": v}), "application/json")
+                data = settings_mod.panel_data(cfg)
+                if not owner:
+                    data["shortcuts"] = [s for s in data["shortcuts"] if not s.get("private")]
+                self.send(200, json.dumps({**data, "version": v}), "application/json")
             elif path == "/api/settings/invite":
                 self.send(200, json.dumps(settings_mod.INVITE.status()), "application/json")
             elif path == "/history":
@@ -215,18 +262,19 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write(f"{self.address_string()} wake {req.get('machine')!r} "
                              f"{req.get('action', 'status')}: {code}\n")
             return self.send(code, json.dumps(out), "application/json")
-        if path not in ("/api/updates", "/api/check", "/api/hide", "/api/power", "/api/room", "/api/settings"):
+        if path in ("/login", "/logout"):
+            return self.login_post(path, host, origin)
+        if path not in ("/api/updates", "/api/check", "/api/hide", "/api/power", "/api/room", "/api/settings", "/api/disk"):
             return self.send(404, json.dumps({"error": "not found"}), "application/json")
         if host not in self.server.hosts or origin not in (f"http://{host}", f"https://{host}") or \
                 self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
             sys.stderr.write(f"{self.address_string()} refused POST: host={host!r} origin={origin!r}\n")
             return self.send(403, json.dumps({"error": "only from the dashboard page itself"}), "application/json")
-        if self.server.owners:    # config "dashboard": {"owners": [Tailscale logins]}: only they may press buttons
+        if not self.is_owner():    # config "dashboard": {"owners": [Tailscale logins]}, or the password
             who = self.ts_user()
-            if not who or who["login"].lower() not in self.server.owners:
-                sys.stderr.write(f"{self.address_string()} refused POST {path}: not an owner ({who and who['login']!r})\n")
-                return self.send(403, json.dumps({"error": "buttons work only for the owner, from the dashboard's "
-                                                  "Tailscale (https) address"}), "application/json")
+            sys.stderr.write(f"{self.address_string()} refused POST {path}: not an owner ({who and who['login']!r})\n")
+            return self.send(403, json.dumps({"error": "buttons work only for the owner, from the dashboard's "
+                                              "Tailscale (https) address, or after signing in"}), "application/json")
         try:
             n = int(self.headers.get("Content-Length") or 0)
             req = json.loads(self.rfile.read(min(n, 16384)) or b"{}")   # a room message is up to 4,000 chars
@@ -248,6 +296,17 @@ class Handler(BaseHTTPRequestHandler):
             out = room_mod().handle_post(room_con(), text, room_workers(self.server.config_path))
             sys.stderr.write(f"{self.address_string()} room message ({len(text)} chars, asked {out.get('asked')})\n")
             return self.send(200, json.dumps(out), "application/json")
+        if path == "/api/disk":
+            name, act, ids = str(req.get("machine", "")), str(req.get("action", "")), req.get("ids") or []
+            if act == "scan":
+                out = dash_disks.disks.scan_in_background(self.server.config_path, name)
+            elif act == "settings":
+                out = dash_disks.disks.set_settings(self.server.config_path, name, req.get("settings"))
+            else:
+                out = dash_disks.disks.action(self.server.config_path, name, act, ids if isinstance(ids, list) else [])
+            sys.stderr.write(f"{self.address_string()} disk {act[:10]} {name[:31]!r} ({len(ids) if isinstance(ids, list) else 0} ids): "
+                             f"{'error' if 'error' in out else 'ok'}\n")
+            return self.send(200, json.dumps(out), "application/json")
         if path == "/api/power":
             name = str(req.get("machine", ""))
             out = power_action(self.server.config_path, name)
@@ -265,6 +324,57 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write(f"{self.address_string()} updates {action} {name}: {'error' if 'error' in out else 'ok'}\n")
         self.send(200, json.dumps(out), "application/json")
 
+    def login_page(self, error="", nxt=None):
+        nxt = dash_login.safe_next(self.query("next", "/") if nxt is None else nxt)
+        if not dash_login.stored_hash(self.server.config_path):
+            msg = "No password is set. On the dashboard's machine: <code>python3 coordinator/dash_login.py set-password</code>"
+            return page("Sign in", f"<div class='login'><h1>Sign in</h1><p>{msg}</p></div>")
+        if not self.via_serve():
+            return page("Sign in", "<div class='login'><h1>Sign in</h1><p>Sign in from the dashboard's https "
+                        "address, so the password isn't sent as plain http.</p></div>")
+        return page("Sign in", "<div class='login'><h1>Sign in</h1><p>Type the dashboard password to use the buttons "
+                    "on this screen. It stays signed in for 12 hours.</p>"
+                    + (f"<p class='err'>{esc(error)}</p>" if error else "")
+                    + "<form method='post' action='/login'>"
+                    f"<input type='hidden' name='next' value='{esc(nxt)}'>"
+                    "<label>Password<input type='password' name='password' autocomplete='current-password' "
+                    "autofocus required maxlength='200'></label>"
+                    "<button class='sbtn primary' type='submit'>Sign in</button></form></div>")
+
+    def login_post(self, path, host, origin):
+        """The sign-in form and the Sign out button: same-page only (Host and Origin checked), https address only."""
+        if host not in self.server.hosts or origin not in (f"http://{host}", f"https://{host}"):
+            sys.stderr.write(f"{self.address_string()} refused POST {path}: host={host!r} origin={origin!r}\n")
+            return self.send(403, page("Refused", "<h1>Only from the dashboard page itself</h1>"))
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/x-www-form-urlencoded":
+            return self.send(400, page("Bad request", "<h1>Bad request</h1>"))
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 4096:
+            return self.send(413, page("Too long", "<h1>Too long</h1>"))
+        form = parse_qs(self.rfile.read(n).decode("utf-8", "replace"))
+        nxt = dash_login.safe_next((form.get("next") or ["/"])[0])
+        if path == "/logout":
+            dash_login.sign_out(self.headers.get("Cookie"))
+            return self.redirect("/", dash_login.cleared_cookie())
+        if not self.via_serve():
+            return self.send(403, self.login_page())
+        token, why = dash_login.sign_in((form.get("password") or [""])[0], dash_login.stored_hash(self.server.config_path))
+        sys.stderr.write(f"{self.address_string()} sign-in: {'ok' if token else why}\n")
+        if not token:
+            set_viewer(None, owner=False)
+            return self.send(429 if why == "paused" else 401, self.login_page(
+                "Too many wrong passwords: wait a few minutes." if why == "paused" else "Wrong password.", nxt))
+        return self.redirect(nxt, dash_login.cookie(token))
+
+    def redirect(self, to, set_cookie=None):
+        self.send_response(303)
+        self.send_header("Location", to)
+        if set_cookie:
+            self.send_header("Set-Cookie", set_cookie)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def send(self, code, body, ctype="text/html; charset=utf-8"):
         data = body.encode()
         self.send_response(code)
@@ -274,7 +384,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; "
                          "script-src 'self'; connect-src 'self'")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "same-origin")   # forms then send their real Origin
         self.end_headers()
         self.wfile.write(data)
 

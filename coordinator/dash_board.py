@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+import dash_usage
 from dash_base import badge, db, esc, icon, page, page_head, parse
 try:
     import lab_cards   # a lab's own extra Board cards, if it has any (coordinator/lab_cards.py)
@@ -118,6 +119,7 @@ def board_cards(con, machines, updates, lab_messages, now=None, done_hours=DONE_
     for t in (machines or {}).get("machines") or []:
         cards += [job_card(t["name"], j) for j in t.get("lab_jobs") or [] if j.get("state") == "running"]
     cards += [task_card(rid, started, rec, now) for rid, started, _, rec in worker_tasks(con)]
+    cards += dash_usage.board_cards(card)
     if lab_cards:
         cards += lab_cards.cards(lab_messages, card)
     for m in lab_messages:   # the Room keeps a job's end after its machine is switched off again
@@ -150,7 +152,7 @@ def card_html(c, now):
                    "done": age if age == "now" else f"{age} ago"}[c["col"]]
     chips = "".join(badge(t, k) for t, k in c["chips"])
     bar = f'<div class="bpct">{meter("board", c["pct"])}</div>' if c["pct"] is not None else ""
-    kind = {"problem": "problem", "update": "update", "task": "worker", "job": "job"}[c["kind"]]
+    kind = {"problem": "problem", "update": "update", "task": "worker", "job": "job", "usage": "plan"}[c["kind"]]
     return (f'<a class="bcard {c["col"]}" href="{esc(c["href"])}" data-kind="{c["kind"]}"><div class="btop">'
             f'<span class="bkind">{kind}</span><span class="muted">{esc(c["who"])}</span>'
             f'<span class="bage">{esc(age)}</span></div><b>{esc(c["title"])}</b>'
@@ -185,7 +187,7 @@ def board_feed(config_path, wait=True):
         cols.append(f'<section class="bcol" aria-label="{label}"><h3><i class="bdot {key}"></i>{label} '
                     f'<span class="muted">{len(mine)}</span></h3>' + "".join(card_html(c, now) for c in shown)
                     + f'<p class="muted small bempty"{" hidden" if shown else ""}>Nothing here</p>{more}</section>')
-    return (f'<div class="pulse">{pulse(cards, now)}</div><div class="board" style="--bcols:{len(cols)}">'
+    return (f'<div class="pulse">{pulse(cards, now)}{dash_usage.pulse_bit()}</div><div class="board" style="--bcols:{len(cols)}">'
             f'{"".join(cols)}</div>')
 
 

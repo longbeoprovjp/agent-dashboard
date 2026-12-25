@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import threading
+from urllib.parse import quote
 from pathlib import Path
 
 from dash_assets import CSS, ICONS
@@ -123,13 +124,35 @@ def read_choices(cookie_header):
     _request.choices = {k: sent[k] if sent.get(k) in allowed else allowed[0] for k, allowed in CHOICES.items()}
 
 
-def set_viewer(user):
-    """Who opened this page, from Tailscale (dashboard.py's ts_user): {"login", "name"} or None."""
-    _request.viewer = user
+def set_viewer(user, owner=True, sign_in=""):
+    """Who opened this page (dashboard.py): {"login", "name", "via"?} or None; whether they may press buttons (and
+    see sign-in-only shortcuts); and, to offer the password sign-in, this page's path (to come back to)."""
+    _request.viewer, _request.owner, _request.sign_in = user, owner, sign_in
 
 
 def viewer():
     return getattr(_request, "viewer", None)
+
+
+def is_owner():
+    return getattr(_request, "owner", True)
+
+
+def who_html():
+    """The header's corner: who is signed in, a Sign out button after the password, or a Sign in link."""
+    v = viewer()
+    if v and v.get("via") == "password":
+        return ("<form class='who' method='post' action='/logout'><span class='muted'>"
+                f"{icon('lock')}Signed in</span>"
+                "<button class='linkbtn' type='submit'>Sign out</button></form>")
+    if v:
+        return (f"<span class='who muted' title='Signed in through Tailscale as {esc(v['login'])}'>"
+                f"{icon('user')}{esc(v['name'] or v['login'])}</span>")
+    back = getattr(_request, "sign_in", "")
+    if back:
+        nxt = "" if back in ("/", "/login") else "?next=" + quote(back)
+        return f"<a class='who' href='/login{esc(nxt)}'>{icon('lock')}Sign in</a>"
+    return ""
 
 
 def read_look(config_path):
@@ -162,7 +185,7 @@ def switch(name, attr, label, options, cls=""):
 def page(title, body, active=None):
     links = [("summary", "/", "circle-check", "Summary"),
              ("board", "/board", "square-kanban", "Board"), ("details", "/details", "layout-dashboard", "Details"),
-             ("backups", "/backups", "archive", "Backups"),
+             ("backups", "/backups", "archive", "Backups"), ("disks", "/disks", "hard-drive", "Disks"),
              ("models", "/models", "cpu", "Models"), ("room", "/room", "bot", "Room"),
              ("history", "/history", "history", "History"), ("shortcuts", "/shortcuts", "link", "Shortcuts"),
              ("settings", "/settings", "sliders-horizontal", "Settings")]
@@ -174,8 +197,7 @@ def page(title, body, active=None):
             f"<title>{esc(title)}</title><style>{CSS}</style></head><body>"
             f"<header><div class='bar'><span class='brand'>{icon('activity')}{esc(lk['name'])}</span><nav>{nav}</nav>"
             f"<span id='live' class='muted'>{esc(dt.datetime.now().strftime('%a %-I:%M %p'))}</span>"
-            + (f"<span class='who muted' title='Signed in through Tailscale as {esc(viewer()['login'])}'>"
-               f"{icon('user')}{esc(viewer()['name'] or viewer()['login'])}</span>" if viewer() else "")
+            + who_html()
             + switch("dash_nav", "data-nav-to", "Where the tabs are",
                      [("left", "panel-left", "Tabs on the left"), ("top", "panel-top", "Tabs on top"),
                       ("right", "panel-right", "Tabs on the right")], "navpos") +

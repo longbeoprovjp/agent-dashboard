@@ -6,6 +6,9 @@
 
 # Icons from Lucide 1.88.0 (https://lucide.dev, ISC license): the shapes inside each 24x24 icon.
 ICONS = {
+    "hard-drive": '<line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/>',
+    "gauge": '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    "lock": '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     "moon": '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
     "plus": '<path d="M5 12h14"/> <path d="M12 5v14"/>',
     "pencil": '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/> <path d="m15 5 4 4"/>',
@@ -76,6 +79,13 @@ nav a.on { background:none; color:var(--accent); font-weight:600; border-radius:
 #live { margin-left:auto; font-size:12.5px }
 .who { font-size:12.5px; display:inline-flex; gap:6px; align-items:center; white-space:nowrap }
 .who svg { width:14px; height:14px }
+form.who { margin:0; flex-wrap:wrap; gap:8px } form.who > span { display:inline-flex; gap:6px; align-items:center } .who .linkbtn { font:inherit; background:none; border:0; padding:0; color:var(--accent); cursor:pointer }
+.login { max-width:380px; margin:48px auto } .login form { display:flex; flex-direction:column; gap:12px; margin-top:16px }
+.login label { display:flex; flex-direction:column; gap:6px; font-weight:500 }
+.login input { font:inherit; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:var(--card, transparent); color:inherit }
+.login .err { color:var(--crit) }
+.login .sbtn { font:inherit; font-weight:500; padding:8px 12px; border-radius:6px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer }
+.badge.private { gap:4px }
 main { max-width:1240px; margin:0 auto; padding:24px 24px 64px }
 h1 { font-size:20px; font-weight:600; margin:0 0 14px }
 h2 { font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:32px 0 12px; display:flex; gap:8px; align-items:center }

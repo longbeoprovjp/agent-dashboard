@@ -149,7 +149,7 @@ def report(rows, scans):
         text += "\n" + "\n".join(lines)
     others = [r for r in newer if r not in urgent]
     if others:
-        text += f"\nNewer versions out for: " + ", ".join(
+        text += "\nNewer versions out for: " + ", ".join(
             f'{r["names"][0]} on {r["machine"]} ({r["tag"]} → {r["newest"]})' for r in others)
     failed = sorted(m for m, v in scans.items() if isinstance(v, dict) and "error" in v)
     unscanned = len([r for r in rows if not r["scan"]])

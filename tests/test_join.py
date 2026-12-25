@@ -1,6 +1,5 @@
 """join.py: the invite's bundle and script, and how a joining machine is registered."""
 import base64
-import hashlib
 import io
 import json
 import os
@@ -10,7 +9,6 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "coordinator"))

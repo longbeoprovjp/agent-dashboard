@@ -1,6 +1,6 @@
 """The dashboard believes Tailscale identity headers only from tailscale serve on this machine, and with "owners"
 set, only those logins may press buttons."""
-import json, sys, threading, unittest, urllib.request, urllib.error
+import sys, threading, unittest, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "coordinator"))

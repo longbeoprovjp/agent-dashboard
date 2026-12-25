@@ -10,8 +10,14 @@ temperatures, containers without the DNS check, backup logs) for the home dashbo
 `facts security` prints only the security section (SSH logins from the journal, firewall counters), when facts.json
 turns it on: {"security": {"firewall": true}} (firewall needs install-relay-watch.sh).
 `facts leftovers` prints sizes of things that pile up (Docker leftovers, old copies, logs) for the quarterly report.
+`facts disk scan` (the dashboard's Disks tab) prints what fills the drives and what its rules suggest cleaning;
+`facts disk clean ID...` cleans only suggestions from this machine's own last scan, after checking every rule again:
+safe ones are deleted, the rest moved to a holding folder for 7 days (`disk restore ID`, `disk empty ID|all`).
+These are the only words that delete anything; see the "disk" section below for the rules.
+`facts disk settings` shows facts.json's clean-up switch and protected folders; `facts disk set B64` changes only
+those two (the machine panel in Settings), keeping the file before as facts.json.before-disk-set.
 `facts wake NAME` sends a Wake-on-LAN packet to a machine in facts.json's "wake" list; `facts wake-add NAME MAC
-BROADCAST` adds one there (the only write: a machine joining with Wake-on-LAN through this one; backup kept).
+BROADCAST` adds one there (a machine joining with Wake-on-LAN through this one; backup kept).
 
 Optional settings: facts.json next to this file, e.g. {"backup_logs": [{"name": "apps", "path":
 "~/apps-weekly.log", "max_age_hours": 192, "lock": "~/backup/.lock"}], "smart": [{"name": "USB drive", "device":
@@ -23,6 +29,7 @@ NoNewPrivileges), a drive entry has "cache": a file a root timer fills with the 
 unplugged or switched off as "not connected" instead of an error.
 """
 
+import base64
 import fcntl
 import io
 import json
@@ -720,6 +727,719 @@ def leftovers():
             "apt_cache_gb": section(lambda: du_gb(["/var/cache/apt"]))}
 
 
+# ---------- disk: what fills the drives, and cleaning up (the dashboard's Disks tab) ----------
+#
+# The rules follow Disk Usage (MIT, github.com/hudy9x/disk-usage): suggestions in three groups by how safe they are,
+# project build folders only next to their project file, browser data never. Made for these Linux machines:
+#   safe         made again with nothing lost: deleted at once
+#   rebuildable  downloaded or built again, at the cost of time: moved to a holding folder for DISK_HOLD_DAYS first
+#   review       may hold something still wanted: holding folder too
+# Some things are only shown, with the command that removes them properly (Ollama models, Docker volumes, system
+# logs). `disk clean` acts only on what this machine's own last scan suggested, checks every rule again first, and
+# never follows a symlink. Put back (`disk restore`) works until the holding folder is emptied.
+
+DISK_MIN = 10 * 1000 ** 2        # smaller things aren't worth a line
+DISK_DEEP = 50 * 1000 ** 2       # below the first two levels, the tree keeps only folders at least this big
+DISK_TREE_MAX = 1500
+DISK_HOLD_DAYS = 7
+DISK_IDLE_DAYS = 30              # a project's build folders only once the project hasn't changed for this long
+DISK_SCAN_MAX_AGE = 8 * 86400    # `disk clean` refuses suggestions older than this: scan again
+DISK_STATE = Path.home() / ".local" / "share" / "agent-facts" / "disk-state.json"
+HOLDING = ".agent-holding"       # in each scanned root, so moving there is a rename on the same drive
+
+# id: (title, group, why it can go, how: "delete" now | "hold" first | "show" only)
+DISK_KINDS = {
+    "thumbnails": ("Picture thumbnails", "safe", "File managers make them again when they show a folder", "delete"),
+    "shader-cache": ("Graphics shader caches", "safe", "The graphics driver builds them again; the next start of a "
+                     "game or app is a little slower", "delete"),
+    "docker-build-cache": ("Docker build cache", "safe", "Docker makes it again on the next build", "delete"),
+    "tool-cache": ("Download caches of coding tools", "rebuildable", "npm, Cargo, pip, uv, Go, Gradle... download "
+                   "the packages again when they need them", "hold"),
+    "other-cache": ("Other app caches (~/.cache)", "rebuildable", "Programs make their caches again; the first start "
+                    "may be slower", "hold"),
+    "rust-target": ("Rust build folder (target)", "rebuildable", "cargo build makes it again, after a full compile",
+                    "hold"),
+    "node-modules": ("node_modules", "rebuildable", "npm, pnpm or yarn install puts it back", "hold"),
+    "web-build-cache": ("Web build cache (.next, .turbo...)", "rebuildable", "The next build makes it again", "hold"),
+    "tagged-cache": ("Folder marked as a cache (CACHEDIR.TAG)", "rebuildable", "Its program marked it as a cache it "
+                     "can make again", "hold"),
+    "gradle-build": ("Gradle build output", "rebuildable", "The next Gradle build makes it again", "hold"),
+    "py-venv": ("Python virtual environment", "rebuildable", "Made again from the project's requirements", "hold"),
+    "docker-image": ("Unused Docker image", "rebuildable", "No container uses it; Docker downloads it again when one "
+                     "needs it. Removed at once (no holding folder for images)", "delete"),
+    "docker-undo-image": ("Undo copy of a Docker image", "review", "Kept to go back after an update; it can't be "
+                          "downloaded again. Once the update is fine: `docker image rm NAME`", "show"),
+    "ai-models": ("Downloaded AI models", "review", "Slow to download again; only remove models nothing uses", "hold"),
+    "downloads": ("Installer or archive in Downloads", "review", "Usually not needed after installing or unpacking",
+                  "hold"),
+    "trash": ("The desktop Trash", "review", "Files that were already deleted once", "hold"),
+    "old-copies": ("Old copy (.before-*, .bak), over 90 days", "review", "An undo copy from a change long ago",
+                   "hold"),
+    "ollama-models": ("Ollama models", "review", "Remove them with `ollama rm NAME`, so Ollama's own list stays "
+                      "right", "show"),
+    "docker-volume": ("Unused Docker volume", "review", "May hold an app's data. Look first, then `docker volume rm "
+                      "NAME`", "show"),
+    "system-logs": ("System logs", "safe", "Needs root: `sudo journalctl --vacuum-size=500M`", "show"),
+    "update-packages": ("Downloaded update packages", "safe", "Needs root: `sudo apt clean` (Arch: `sudo paccache "
+                        "-rk1`)", "show"),
+}
+
+# Home-relative folders, first match wins: specific ones before the catch-all ~/.cache/*.
+DISK_AT = [
+    ((".cache", "thumbnails"), "thumbnails"),
+    ((".cache", "mesa_shader_cache"), "shader-cache"), ((".cache", "mesa_shader_cache_db"), "shader-cache"),
+    ((".cache", "nvidia"), "shader-cache"), ((".nv", "ComputeCache"), "shader-cache"),
+    ((".cache", "huggingface"), "ai-models"), ((".cache", "torch"), "ai-models"), ((".cache", "whisper"), "ai-models"),
+    ((".cache", "lm-studio"), "ai-models"), ((".lmstudio", "models"), "ai-models"),
+    ((".ollama", "models"), "ollama-models"),
+    ((".npm", "_cacache"), "tool-cache"), ((".npm", "_npx"), "tool-cache"),
+    ((".cargo", "registry"), "tool-cache"), ((".cargo", "git"), "tool-cache"),
+    ((".gradle", "caches"), "tool-cache"), ((".gradle", "wrapper", "dists"), "tool-cache"),
+    (("go", "pkg", "mod"), "tool-cache"), ((".m2", "repository"), "tool-cache"), ((".nuget", "packages"), "tool-cache"),
+    ((".bun", "install", "cache"), "tool-cache"), ((".local", "share", "pnpm", "store"), "tool-cache"),
+    ((".cache", "go-build"), "tool-cache"), ((".cache", "pip"), "tool-cache"), ((".cache", "uv"), "tool-cache"),
+    ((".cache", "yarn"), "tool-cache"), ((".cache", "pnpm"), "tool-cache"), ((".cache", "ms-playwright"), "tool-cache"),
+    ((".cache", "puppeteer"), "tool-cache"), ((".cache", "electron"), "tool-cache"),
+    ((".cache", "electron-builder"), "tool-cache"), ((".cache", "node-gyp"), "tool-cache"),
+    ((".cache", "sccache"), "tool-cache"), ((".cache", "paru"), "tool-cache"), ((".cache", "yay"), "tool-cache"),
+    ((".local", "share", "Trash"), "trash"),
+]
+
+# A folder with one of these names, next to one of the marker files, outside hidden folders of home (those belong to
+# installed tools: ~/.nvm's node_modules is part of the tool).
+DISK_PROJECT = [
+    (("target",), ("Cargo.toml",), "rust-target"),
+    (("node_modules",), ("package.json",), "node-modules"),
+    ((".next", ".nuxt", ".turbo", ".parcel-cache", ".svelte-kit", ".angular"), ("package.json",), "web-build-cache"),
+    (("build",), ("build.gradle", "build.gradle.kts"), "gradle-build"),
+    ((".venv", "venv"), ("pyproject.toml", "requirements.txt", "setup.py", "Pipfile"), "py-venv"),
+]
+
+DISK_DOWNLOAD_EXTS = (".iso", ".img", ".zip", ".tar", ".gz", ".tgz", ".xz", ".zst", ".bz2", ".7z", ".rar", ".deb",
+                      ".rpm", ".appimage", ".run", ".dmg", ".exe", ".msi")
+
+# Never suggested, and `disk clean` refuses them, anything inside them and anything holding them.
+DISK_PROTECT = [
+    # browsers: profiles, sign-ins and their caches
+    (".mozilla",), (".librewolf",), (".zen",), (".waterfox",), (".var",),
+    (".config", "google-chrome"), (".config", "google-chrome-beta"), (".config", "chromium"),
+    (".config", "BraveSoftware"), (".config", "microsoft-edge"), (".config", "vivaldi"), (".config", "opera"),
+    (".cache", "mozilla"), (".cache", "google-chrome"), (".cache", "chromium"), (".cache", "BraveSoftware"),
+    (".cache", "microsoft-edge"), (".cache", "vivaldi"), (".cache", "zen"), (".cache", "librewolf"),
+    (".cache", "epiphany"), (".local", "share", "epiphany"), (".thunderbird",), (".cache", "thunderbird"),
+    # keys, passwords and sign-ins
+    (".ssh",), (".gnupg",), (".password-store",), (".pki",), (".aws",), (".kube",), (".docker",),
+    (".local", "share", "keyrings"), (".config", "agent-workers"), (".config", "rclone"), (".claude",), (".codex",),
+    (".local", "share", "agent-facts"), (HOLDING,),
+]
+# The browser built into Electron apps (sign-ins, site data), wherever it sits under ~/.config/<app>/.
+DISK_EMBEDDED = {"Cookies", "Cookies-journal", "Local Storage", "Session Storage", "IndexedDB", "Partitions",
+                 "WebStorage", "Service Worker", "databases"}
+
+
+def disk_settings(cfg):
+    """facts.json "disk": {"clean": true, "roots": ["/srv/data"], "protect": ["/srv/data/family"], "tree_depth": 1}.
+    tree_depth: how deep folder names go into the Browse view (default two levels plus big folders). Without "clean"
+    the machine is only scanned (clean, restore and empty refuse). Home is always scanned; backup
+    destinations (backup_dirs) and backup logs' folders are always protected."""
+    d = cfg.get("disk") if isinstance(cfg.get("disk"), dict) else {}
+    home = os.path.realpath(Path.home())
+    roots = [home]
+    for r in d.get("roots") or []:
+        r = os.path.realpath(os.path.expanduser(str(r)))
+        if os.path.isdir(r) and not any(r == x or r.startswith(x + "/") or x.startswith(r + "/") for x in roots):
+            roots.append(r)
+    protect = [os.path.realpath(os.path.expanduser(str(p))) for p in d.get("protect") or []]
+    protect += [os.path.realpath(os.path.expanduser(b["path"])) for b in cfg.get("backup_dirs") or [] if b.get("path")]
+    return home, roots, [p for p in protect if p not in ("/", home)]
+
+
+def disk_parts(path, base):
+    """path's parts below base, or None when it isn't inside."""
+    if path == base:
+        return ()
+    return tuple(path[len(base) + 1:].split("/")) if path.startswith(base + "/") else None
+
+
+def disk_protected(path, home, protect, holds=True):
+    """Is path protected, inside something protected, or (holds) holding something protected?"""
+    rel = disk_parts(path, home)
+    if rel is not None:
+        for p in DISK_PROTECT:
+            if rel[:len(p)] == p or (holds and p[:len(rel)] == rel):
+                return True
+        if len(rel) >= 3 and rel[0] == ".config" and DISK_EMBEDDED.intersection(rel[2:]):
+            return True
+    for p in protect:
+        if path == p or path.startswith(p + "/") or (holds and p.startswith(path + "/")):
+            return True
+    return holds and (path in ("/", home) or home.startswith(path + "/"))
+
+
+def disk_kind(path, is_dir, home, now=None):
+    """(kind id, note) for a folder or file the rules suggest, or None. note: why it waits (a recent project)."""
+    rel = disk_parts(path, home)
+    if is_dir:
+        if rel is not None:
+            for at, kind in DISK_AT:
+                if rel == at:
+                    return kind, ""
+            if len(rel) == 2 and rel[0] == ".cache":
+                return "other-cache", ""
+        name, parent = os.path.basename(path), os.path.dirname(path)
+        for names, markers, kind in DISK_PROJECT:
+            if name not in names or (rel is not None and rel[0].startswith(".")):
+                continue
+            if any(p in ("node_modules", ".venv", "venv", "site-packages") for p in path.split("/")[:-1]):
+                continue   # part of another build folder: that one is the suggestion
+            if not any(os.path.isfile(os.path.join(parent, m)) for m in markers):
+                continue
+            if os.path.exists(os.path.join(path, ".git")):
+                continue   # a real repository that happens to be called "build"
+            idle = ((now or time.time()) - disk_project_changed(parent, name)) / 86400
+            return kind, ("" if idle >= DISK_IDLE_DAYS else f"its project changed {idle:.0f} days ago; suggested "
+                          f"after {DISK_IDLE_DAYS} quiet days")
+        if (rel is None or not rel[0].startswith(".")) and disk_cachedir(path):
+            return "tagged-cache", ""   # not in hidden folders of home: those belong to installed tools
+        return None
+    if rel is not None and len(rel) == 2 and rel[0] == "Downloads" and path.lower().endswith(DISK_DOWNLOAD_EXTS):
+        return "downloads", ""
+    return None
+
+
+def disk_cachedir(path):
+    """Does the folder carry a CACHEDIR.TAG (bford.info/cachedir: Cargo, restic, borg... mark their caches so)?"""
+    try:
+        with open(os.path.join(path, "CACHEDIR.TAG"), "rb") as f:
+            return f.read(43) == b"Signature: 8a477f597d28d172789f06886806bc55"
+    except OSError:
+        return False
+
+
+def disk_project_changed(project, skip):
+    """When anything directly in the project folder last changed (the build folder itself left out)."""
+    newest = 0.0
+    try:
+        with os.scandir(project) as it:
+            for e in it:
+                if e.name != skip:
+                    try:
+                        newest = max(newest, e.stat(follow_symlinks=False).st_mtime)
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return newest
+
+
+def disk_in_use():
+    """Paths running programs use (their folder and program file), the text of service files and the crontab (so a
+    virtual environment a timer starts is never suggested), and every Docker container's mounted folders."""
+    paths = set()
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            for link in ("cwd", "exe"):
+                try:
+                    paths.add(os.readlink(f"/proc/{pid}/{link}").removesuffix(" (deleted)"))
+                except OSError:
+                    pass
+    text = []
+    for d in ("/etc/systemd/system", str(Path.home() / ".config" / "systemd" / "user")):
+        for root, _, files in os.walk(d):
+            for f in files:
+                if f.endswith((".service", ".timer", ".conf")):
+                    try:
+                        text.append(Path(root, f).read_text(errors="replace")[:20000])
+                    except OSError:
+                        pass
+    text.append(run(["crontab", "-l"], timeout=10)[1])
+    mounts = set()
+    if any(Path(d, "docker").exists() for d in ("/usr/bin", "/usr/local/bin")):
+        ids = run(["docker", "ps", "-aq"], timeout=20)[1].split()   # stopped ones too: they start again
+        if ids:
+            so = run(["docker", "inspect", "--format", "{{range .Mounts}}{{.Source}}\n{{end}}"] + ids, timeout=30)[1]
+            mounts = {m.strip() for m in so.splitlines() if m.strip().startswith("/")}
+    return paths, "\n".join(text), mounts
+
+
+def disk_using(path, in_use):
+    paths, text, mounts = (tuple(in_use) + (set(),))[:3]
+    if any(p == path or p.startswith(path + "/") for p in paths):
+        return "a running program uses it"
+    if any(m == path or m.startswith(path + "/") or path.startswith(m + "/") for m in mounts):
+        return "a Docker container's folder (mounted into it)"
+    if path + "/" in text or re.search(re.escape(path) + r"(?![\w.-])", text):
+        return "a service or the crontab names it"
+    return ""
+
+
+def disk_du(root, timeout=240):
+    """{folder: bytes on disk} for every folder under root, on root's drive only (du -x: hard links once, sparse
+    files at their real size, no symlinks followed). Folders it may not read count as what it could read."""
+    code, so, se = disk_run(["du", "-x", "-0", "-B1", "--", root], timeout)
+    sizes = {}
+    for rec in so.split("\0"):
+        n, _, p = rec.partition("\t")
+        if p and n.isdigit():
+            sizes[p] = int(n)
+    if root not in sizes:
+        raise RuntimeError(se.strip()[-200:] or f"du exited {code}")
+    return sizes
+
+
+def disk_run(cmd, timeout):
+    """run() for file names: any bytes a name holds survive the round trip (surrogateescape)."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, "", f"{cmd[0]}: not installed"
+    dec = lambda b: b.decode("utf-8", "surrogateescape")
+    return p.returncode, dec(p.stdout), dec(p.stderr)
+
+
+def disk_id(text):
+    import hashlib
+    return hashlib.sha1(text.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+
+
+def disk_size(path):
+    try:
+        st = os.lstat(path)
+        return st.st_blocks * 512
+    except OSError:
+        return 0
+
+
+def disk_docker(cfg):
+    """Docker's leftovers as findings: the build cache, unused images (not the ones kept on purpose) and unused
+    volumes (shown only)."""
+    if not any(Path(d, "docker").exists() for d in ("/usr/bin", "/usr/local/bin")):
+        return []
+    code, so, se = run(["docker", "system", "df", "-v", "--format", "{{json .}}"], timeout=60)
+    if code != 0:
+        raise RuntimeError(se.strip()[:200] or f"docker exited {code}")
+    d = json.loads(so)
+    keep = set(cfg.get("keep_images") or ["restic/restic"])
+    out = []
+    cache = sum(gb(b.get("Size")) for b in d.get("BuildCache") or [] if b.get("Shared") != "true")
+    if cache * 1e9 >= DISK_MIN:
+        out.append({"id": "docker-cache", "path": "Docker build cache", "type": "docker", "size": int(cache * 1e9),
+                    "kind": "docker-build-cache"})
+    for i in d.get("Images") or []:
+        name = f"{i.get('Repository')}:{i.get('Tag')}"
+        if name == "<none>:<none>":
+            name = "untagged image " + str(i.get("ID", "")).removeprefix("sha256:")[:12]
+        size = int(gb(i.get("UniqueSize")) * 1e9)
+        if i.get("Containers") == "0" and size >= DISK_MIN and i.get("Repository") not in keep:
+            undo = re.search(r"before|backup|rollback|undo|pre-update|\bold\b", name, re.I)
+            out.append({"id": "img-" + str(i.get("ID", "")).removeprefix("sha256:")[:12], "path": name,
+                        "type": "docker", "size": size, "kind": "docker-undo-image" if undo else "docker-image"})
+    for v in d.get("Volumes") or []:
+        size = int(gb(v.get("Size")) * 1e9)
+        if v.get("Links") == "0" and size >= DISK_MIN:
+            out.append({"id": "vol-" + disk_id(v["Name"]), "path": v["Name"][:80], "type": "docker", "size": size,
+                        "kind": "docker-volume"})
+    return out
+
+
+def disk_old_copies(home, protect):
+    """Old undo copies (.before-*, .bak...) over 90 days old and at least DISK_MIN, files or folders."""
+    names = lambda xs: [w for x in xs for w in ("-o", "-name", x)][1:]
+    so = disk_run(["find", home, "-xdev", "("] + names(SKIP_DIRS) + ["-o", "-name", HOLDING, ")", "-prune", "-o", "("]
+             + names(OLD_COPIES) + [")", "-mtime", "+90", "-prune", "-printf", "%y\\t%p\\0"], 60)[1]
+    out = []
+    for rec in so.split("\0"):
+        t, _, p = rec.partition("\t")
+        if p and t in ("f", "d") and not disk_protected(p, home, protect):
+            out.append((p, t == "d"))
+    return out
+
+
+def disk_scan(cfg, now=None):
+    """What fills each scanned drive: the folder tree (two levels, then only big folders), suggestions, protected
+    things found, and the holding folder. Saves the suggestions for `disk clean`; empties held things whose time is up."""
+    now = now or time.time()
+    started = time.monotonic()
+    home, roots, protect = disk_settings(cfg)
+    tree_depth = (cfg.get("disk") or {}).get("tree_depth")   # e.g. 1: only the top folders' names leave the machine
+    tree_depth = tree_depth if isinstance(tree_depth, int) and not isinstance(tree_depth, bool) and tree_depth > 0 else None
+    in_use = disk_in_use()
+    emptied = disk_expire(now)
+    tree, findings, shielded, drives, errors, seen_dev = [], [], [], [], [], set()
+
+    def add(path, is_dir, size, kind, note=""):
+        how = DISK_KINDS[kind][3]
+        use = disk_using(path, in_use) if how != "show" else ""
+        findings.append({"id": disk_id(path), "path": path, "type": "dir" if is_dir else "file", "size": size,
+                         "kind": kind, "note": use or note, "in_use": bool(use)})
+
+    for root in roots:
+        try:
+            st = os.statvfs(root)
+            dev = os.stat(root).st_dev
+            if dev not in seen_dev:
+                seen_dev.add(dev)
+                drives.append({"root": root, "mount": disk_mount(root), "total": st.f_blocks * st.f_frsize,
+                               "free": st.f_bavail * st.f_frsize, "used": (st.f_blocks - st.f_bfree) * st.f_frsize})
+            sizes = disk_du(root)
+        except Exception as e:
+            errors.append(f"{root}: {type(e).__name__}: {e}"[:300])
+            continue
+        depth = lambda p: 0 if p == root else p[len(root):].count("/")
+        keep = (lambda p, n: depth(p) <= tree_depth) if tree_depth else (lambda p, n: depth(p) <= 2 or n >= DISK_DEEP)
+        tree += [[p, n] for p, n in sizes.items() if keep(p, n)
+                 and (p == root or not disk_protected(os.path.dirname(p), home, protect, holds=False))]   # names inside protected folders stay private
+        skip = None
+        for p in sorted(sizes, key=lambda x: x.split("/")):
+            if skip and (p == skip or p.startswith(skip + "/")):
+                continue
+            skip = None
+            if p == root:
+                continue
+            n = sizes[p]
+            if disk_protected(p, home, protect, holds=False):
+                skip = p
+                if n >= DISK_MIN:
+                    shielded.append([p, n])   # its insides are skipped, so each protected folder shows once
+                continue
+            if n < DISK_MIN:
+                skip = p       # nothing below a small folder is big
+                continue
+            k = disk_kind(p, True, home, now)
+            if k:
+                skip = p
+                add(p, True, n, *k)
+        if root == home:
+            dl = os.path.join(home, "Downloads")
+            try:
+                with os.scandir(dl) as it:
+                    for e in it:
+                        if e.is_file(follow_symlinks=False) and disk_kind(e.path, False, home):
+                            st = e.stat(follow_symlinks=False)
+                            if st.st_blocks * 512 >= DISK_MIN and now - st.st_mtime > 7 * 86400:
+                                add(e.path, False, st.st_blocks * 512, "downloads")
+            except OSError:
+                pass
+            try:
+                for p, is_dir in disk_old_copies(home, protect):
+                    n = sizes.get(p) if is_dir else disk_size(p)
+                    if n and n >= DISK_MIN and not any(f["path"] == p or p.startswith(f["path"] + "/") for f in findings):
+                        add(p, is_dir, n, "old-copies")
+            except Exception as e:
+                errors.append(f"old copies: {type(e).__name__}: {e}"[:300])
+    try:
+        for f in disk_docker(cfg):
+            f.update({"note": "", "in_use": False})
+            findings.append(f)
+    except Exception as e:
+        errors.append(f"docker: {type(e).__name__}: {e}"[:300])
+    for kind, path in (("system-logs", "/var/log/journal"), ("update-packages", "/var/cache/apt"),
+                       ("update-packages", "/var/cache/pacman/pkg")):
+        n = (du_gb([path]) or 0) * 1e9
+        if n >= 500 * 1000 ** 2:
+            findings.append({"id": disk_id(path), "path": path, "type": "dir", "size": int(n), "kind": kind,
+                             "note": "", "in_use": False})
+    for f in findings:
+        title, group, why, how = DISK_KINDS[f["kind"]]
+        f.update({"title": title, "group": group, "why": why, "how": how,
+                  "ok": how != "show" and not f["in_use"] and not f["note"]})
+    findings.sort(key=lambda f: -f["size"])
+    tree.sort(key=lambda r: -r[1])
+    state = disk_state()
+    state.update({"scanned_at": now, "findings": {f["id"]: {k: f[k] for k in ("path", "type", "kind", "size")}
+                                                  for f in findings if f["ok"]}})
+    disk_save(state)
+    return {"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)),
+            "took_s": round(time.monotonic() - started, 1), "home": home, "roots": roots, "drives": drives,
+            "tree": tree[:DISK_TREE_MAX], "findings": findings, "protected": sorted(shielded, key=lambda r: -r[1])[:50],
+            "held": disk_held(state), "emptied": emptied, "hold_days": DISK_HOLD_DAYS, "errors": errors,
+            "can_clean": bool((cfg.get("disk") or {}).get("clean"))}
+
+
+def disk_mount(path):
+    best = "/"
+    try:
+        for line in Path("/proc/mounts").read_text().splitlines():
+            m = line.split()[1].replace("\\040", " ")
+            if (path == m or path.startswith(m.rstrip("/") + "/")) and len(m) > len(best):
+                best = m
+    except OSError:
+        pass
+    return best
+
+
+def disk_state():
+    try:
+        s = json.loads(DISK_STATE.read_text())
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def disk_save(state):
+    DISK_STATE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = DISK_STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, DISK_STATE)
+
+
+def disk_held(state):
+    return [{"id": i, **{k: h.get(k) for k in ("path", "kind", "size", "held_at", "until")}}
+            for i, h in (state.get("held") or {}).items()]
+
+
+def disk_rmtree(path):
+    """Delete a folder or file, also where a tool made its files read-only (Go's module cache)."""
+    import shutil
+
+    def again(fn, p, _):
+        try:
+            os.chmod(os.path.dirname(p), 0o700)
+            os.chmod(p, 0o700) if os.path.isdir(p) and not os.path.islink(p) else None
+            fn(p)
+        except FileNotFoundError:
+            pass
+
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path, onexc=again) if sys.version_info >= (3, 12) else shutil.rmtree(path, onerror=again)
+    elif os.path.lexists(path):
+        os.unlink(path)
+
+
+def disk_expire(now):
+    """Empty held things whose days are up. Returns how many."""
+    state = disk_state()
+    held = state.get("held") or {}
+    gone = [i for i, h in held.items() if h.get("until", 0) <= now]
+    for i in gone:
+        try:
+            disk_rmtree(os.path.dirname(held[i]["holding"]))
+            del held[i]
+        except (OSError, KeyError):
+            pass
+    if gone:
+        disk_save(state)
+    return len(gone)
+
+
+def disk_check(f, home, roots, protect, in_use):
+    """Why this saved suggestion may not be cleaned now, or "" when every rule still holds."""
+    p = f.get("path") or ""
+    if f["type"] == "docker":
+        return "only shown, never removed from here" if DISK_KINDS[f["kind"]][3] == "show" else ""
+    if not p.startswith("/") or os.path.realpath(p) != p:
+        return "the path changed (a link?)"
+    try:
+        st = os.lstat(p)
+    except OSError:
+        return "it's gone already"
+    import stat as st_mod
+    if st_mod.S_ISLNK(st.st_mode) or st_mod.S_ISDIR(st.st_mode) != (f["type"] == "dir"):
+        return "it's not the same kind of thing any more"
+    if not any(p.startswith(r + "/") for r in roots):
+        return "it's outside the scanned folders"
+    if disk_protected(p, home, protect):
+        return "it's protected"
+    if f["kind"] == "old-copies":
+        ok = time.time() - st.st_mtime > 90 * 86400
+    else:
+        k = disk_kind(p, f["type"] == "dir", home)
+        ok = bool(k) and k[0] == f["kind"] and not k[1]
+    if not ok:
+        return "the rules don't suggest it any more"
+    if DISK_KINDS[f["kind"]][3] == "show":
+        return "only shown, never removed from here"
+    return disk_using(p, in_use)
+
+
+def disk_holding_for(path, roots):
+    root = max((r for r in roots if path.startswith(r + "/")), key=len)
+    return os.path.join(root, HOLDING)
+
+
+def disk_clean(cfg, ids, now=None):
+    """Clean the suggestions with these ids from the last scan: safe ones are deleted, the rest moved to the holding
+    folder. Every rule is checked again on the machine first."""
+    now = now or time.time()
+    home, roots, protect = disk_settings(cfg)
+    state = disk_state()
+    saved = state.get("findings") or {}
+    if now - state.get("scanned_at", 0) > DISK_SCAN_MAX_AGE:
+        return {"error": "the last scan is too old: scan again first"}
+    in_use, results = disk_in_use(), []
+    held = state.setdefault("held", {})
+    for i in ids[:100]:
+        f = saved.get(i)
+        if not f:
+            results.append({"id": i, "ok": False, "error": "not in the last scan's suggestions"})
+            continue
+        why = disk_check(f, home, roots, protect, in_use)
+        if why:
+            results.append({"id": i, "ok": False, "path": f["path"], "error": why})
+            continue
+        try:
+            if f["type"] == "docker":
+                if f["kind"] == "docker-build-cache":
+                    code, so, se = run(["docker", "builder", "prune", "-f"], timeout=300)
+                else:
+                    img = i.removeprefix("img-")
+                    if not re.fullmatch(r"[0-9a-f]{12}", img):
+                        raise RuntimeError("not an image id")
+                    if run(["docker", "ps", "-aq", "--filter", f"ancestor={img}"], timeout=30)[1].strip():
+                        raise RuntimeError("a container uses it now")
+                    code, so, se = run(["docker", "image", "rm", img], timeout=120)
+                if code != 0:
+                    raise RuntimeError(se.strip()[-200:] or f"docker exited {code}")
+                did = "deleted"
+            elif DISK_KINDS[f["kind"]][3] == "delete":
+                disk_rmtree(f["path"])
+                did = "deleted"
+            else:
+                box = os.path.join(disk_holding_for(f["path"], roots), i)
+                os.makedirs(box, mode=0o700, exist_ok=True)
+                dest = os.path.join(box, os.path.basename(f["path"]))
+                os.rename(f["path"], dest)
+                held[i] = {"path": f["path"], "holding": dest, "kind": f["kind"], "size": f["size"], "held_at": now,
+                           "until": now + DISK_HOLD_DAYS * 86400}
+                did = "held"
+            del saved[i]
+            results.append({"id": i, "ok": True, "path": f["path"], "did": did, "size": f["size"]})
+        except Exception as e:
+            results.append({"id": i, "ok": False, "path": f["path"], "error": f"{type(e).__name__}: {e}"[:200]})
+    disk_save(state)
+    return {"results": results, "held": disk_held(state)}
+
+
+def disk_restore(ids):
+    """Put held things back where they were, when nothing new is there now."""
+    state, results = disk_state(), []
+    held = state.get("held") or {}
+    for i in ids[:100]:
+        h = held.get(i)
+        if not h:
+            results.append({"id": i, "ok": False, "error": "not in the holding folder"})
+            continue
+        if os.path.lexists(h["path"]):
+            results.append({"id": i, "ok": False, "path": h["path"], "error": "something new is at that path now"})
+            continue
+        try:
+            os.makedirs(os.path.dirname(h["path"]), exist_ok=True)
+            os.rename(h["holding"], h["path"])
+            os.rmdir(os.path.dirname(h["holding"]))
+            del held[i]
+            results.append({"id": i, "ok": True, "path": h["path"], "did": "restored", "size": h.get("size")})
+        except OSError as e:
+            results.append({"id": i, "ok": False, "path": h["path"], "error": f"{type(e).__name__}: {e}"[:200]})
+    disk_save(state)
+    return {"results": results, "held": disk_held(state)}
+
+
+def disk_empty(ids):
+    """Delete held things now instead of when their days are up ("all": everything held)."""
+    state, results = disk_state(), []
+    held = state.get("held") or {}
+    for i in (list(held) if ids == ["all"] else ids[:100]):
+        h = held.get(i)
+        if not h:
+            results.append({"id": i, "ok": False, "error": "not in the holding folder"})
+            continue
+        try:
+            disk_rmtree(os.path.dirname(h["holding"]))
+            del held[i]
+            results.append({"id": i, "ok": True, "path": h["path"], "did": "deleted", "size": h.get("size")})
+        except OSError as e:
+            results.append({"id": i, "ok": False, "path": h["path"], "error": f"{type(e).__name__}: {e}"[:200]})
+    disk_save(state)
+    return {"results": results, "held": disk_held(state)}
+
+
+DISK_PATH_RE = re.compile(r"(/|~/)[^\x00-\x1f\x7f]{0,298}")
+DISK_ALWAYS = ("browsers' profiles, SSH and GPG keys, the Claude and Codex folders, agent-workers, the holding folder, "
+               "backup destinations")
+
+
+def disk_config(cfg):
+    """What the dashboard's machine panel shows and may change: facts.json "disk" clean and protect."""
+    d = cfg.get("disk") if isinstance(cfg.get("disk"), dict) else {}
+    return {"clean": bool(d.get("clean")), "protect": [str(p) for p in d.get("protect") or []],
+            "roots": [str(r) for r in d.get("roots") or []], "tree_depth": d.get("tree_depth"), "always": DISK_ALWAYS}
+
+
+def disk_set(path, payload):
+    """`disk set B64`: B64 is base64url JSON {"clean": bool, "protect": [paths]}. Changes only those two keys of
+    facts.json's "disk" (roots, tree_depth and everything else stay); the file before is kept as
+    facts.json.before-disk-set. Paths: absolute or ~/..., no control characters, no "..", at most 50."""
+    try:
+        raw = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        want = json.loads(raw.decode())
+    except (ValueError, UnicodeDecodeError):
+        return {"error": "not a settings change"}
+    if not isinstance(want, dict) or set(want) - {"clean", "protect"}:
+        return {"error": "only clean and protect can be changed from the dashboard"}
+    if "clean" in want and not isinstance(want["clean"], bool):
+        return {"error": "clean must be true or false"}
+    protect = want.get("protect")
+    if protect is not None:
+        if not isinstance(protect, list) or len(protect) > 50:
+            return {"error": "protect must be a list of at most 50 folders"}
+        for p in protect:
+            if not isinstance(p, str) or not DISK_PATH_RE.fullmatch(p) or ".." in p.split("/"):
+                return {"error": f"not a folder path: {str(p)[:80]!r} (start with / or ~/)"}
+        protect = list(dict.fromkeys(p.rstrip("/") or "/" for p in protect))
+        if "/" in protect or "~" in protect:
+            return {"error": "protecting / or the whole home folder would stop every clean-up; switch clean-up off instead"}
+    try:
+        text = path.read_text() if path.exists() else "{}"
+        cfg = json.loads(text)
+    except (OSError, ValueError):
+        return {"error": "facts.json is not valid JSON; not changed"}
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("disk", {}), dict):
+        return {"error": "facts.json's disk setting is not an object; not changed"}
+    d = cfg.setdefault("disk", {})
+    if "clean" in want:
+        d["clean"] = want["clean"]
+    if protect is not None:
+        if protect:
+            d["protect"] = protect
+        else:
+            d.pop("protect", None)
+    if path.exists():
+        (path.parent / (path.name + ".before-disk-set")).write_text(text)
+    tmp = path.parent / (path.name + ".new")
+    tmp.write_text(json.dumps(cfg, indent=2) + "\n")
+    os.replace(tmp, path)
+    return {"ok": True, **disk_config(cfg)}
+
+
+def disk(cfg, words, cfg_path=None):
+    """`disk scan`, `disk clean ID...`, `disk restore ID...`, `disk empty ID...|all`, `disk settings`,
+    `disk set B64` (see disk_set). One at a time (a lock)."""
+    verb, ids = (words + [""])[0], [w for w in words[1:] if re.fullmatch(r"(img-|vol-)?[0-9a-f]{12}|docker-cache|all", w)]
+    if verb == "settings":
+        return disk_config(cfg)
+    if verb == "set":
+        if len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9_-]{1,8000}", words[1]):
+            return {"error": "disk set takes one base64url word"}
+        return disk_set(cfg_path or HERE / "facts.json", words[1])
+    if verb not in ("scan", "clean", "restore", "empty"):
+        return {"error": f"unknown disk word {verb!r}"}
+    DISK_STATE.parent.mkdir(parents=True, exist_ok=True)
+    with open(DISK_STATE.with_suffix(".lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return {"error": "busy: another scan or clean-up is running here"}
+        if verb == "scan":
+            return disk_scan(cfg)
+        if not (cfg.get("disk") or {}).get("clean"):
+            return {"error": "clean-up is off on this machine: facts.json needs \"disk\": {\"clean\": true}"}
+        if not ids:
+            return {"error": "no ids"}
+        return {"clean": lambda: disk_clean(cfg, ids), "restore": lambda: disk_restore(ids),
+                "empty": lambda: disk_empty(ids)}[verb]()
+
+
 def main():
     try:
         cfg = json.loads((HERE / "facts.json").read_text())
@@ -747,6 +1467,11 @@ def main():
     if words[:1] == ["app-scans"]:
         json.dump({"collected_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "app_scans": section(app_scans)}, sys.stdout,
                   separators=(",", ":"))
+        sys.stdout.write("\n")
+        return
+    if words[:1] == ["disk"]:
+        json.dump({"collected_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "disk": section(lambda: disk(cfg, words[1:], HERE / "facts.json"))},
+                  sys.stdout, separators=(",", ":"))
         sys.stdout.write("\n")
         return
     if words[:1] == ["leftovers"]:

@@ -2,6 +2,7 @@
 """Coordinator: runs agent jobs and records every step.
 
     python3 agent.py run server-check     # collect facts from every machine, check them, write a report
+    python3 agent.py run disk-scan        # each machine's disk scan for the Disks tab (also after server-check)
     python3 agent.py run security-check   # SSH logins and firewall counts from machines with "security" (relay)
     python3 agent.py runs                 # recent runs
     python3 agent.py show RUN_ID          # every step of one run
@@ -126,7 +127,7 @@ def ssh_command(machine, cfg, key):
     return cmd
 
 
-def collect(machine, cfg, live=False, word=None):
+def collect(machine, cfg, live=False, word=None, timeout=None):
     """Facts from one machine: locally for the coordinator's own machine, else over the restricted SSH key.
     live=True asks for the quick numbers only (home dashboard tiles) and keeps the SSH connection open for two
     minutes, so polling every few seconds doesn't log in again each time. word picks another section ("security")."""
@@ -149,7 +150,7 @@ def collect(machine, cfg, live=False, word=None):
             sockets.mkdir(mode=0o700, exist_ok=True)
             cmd += ["-o", "ControlMaster=auto", "-o", f"ControlPath={sockets}/%C", "-o", "ControlPersist=120"]
         cmd += [machine["ssh"], word]
-    p = run(cmd, machine, capture_output=True, text=True, timeout=30 if live else 120, input=stdin)
+    p = run(cmd, machine, capture_output=True, text=True, timeout=timeout or (30 if live else 120), input=stdin)
     if p.returncode != 0:
         raise RuntimeError((p.stderr.strip() or f"exit {p.returncode}")[-300:])
     if not p.stdout.strip():
@@ -801,11 +802,24 @@ def report_text(findings, url_results, machines_facts, cfg, model_text):
 def server_check(cfg):
     rec = Recorder("server-check")
     try:
-        return _server_check(cfg, rec)
+        out = _server_check(cfg, rec)
     except Exception as e:
         rec.step("note", None, False, start(), output=f"crashed: {type(e).__name__}: {e}")
         rec.finish("failed", f"crashed: {type(e).__name__}", None)
         raise
+    if cfg.get("disk_scan", True):
+        try:
+            disk_scan(cfg)   # its own run; the Disks tab shows what grew since the day before
+        except Exception as e:
+            print(f"disk scan: {type(e).__name__}: {e}", file=sys.stderr)
+    return out
+
+
+def disk_scan(cfg, names=None):
+    """Each machine's disk scan into data/disk.db (coordinator/disks.py), as a "disk-scan" run."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import disks
+    return disks.disk_scan(cfg, names)
 
 
 LAST_FACTS = {}   # the machines' facts from the latest server check in this process (backup_report reads them)
@@ -938,7 +952,7 @@ def digest_text(cfg, facts, check_summary, drives):
         lines.append("❔ Drives: health not read this week")
     else:
         sick = drive_rules(drives)
-        lines.append(f"⚠️ Drives: " + "; ".join(f"{d['what']} ({d['machine']})" for d in sick) if sick
+        lines.append("⚠️ Drives: " + "; ".join(f"{d['what']} ({d['machine']})" for d in sick) if sick
                      else f"✅ Drives: all {len(drives)} healthy")
     lines.append("✅ No open problems" if check_summary == "all good" else f"⚠️ Problems: {check_summary} (dashboard)")
     up = [n for n, f in facts.items() if isinstance(f, dict) and "error" not in f and f.get("power") not in ("off", "changing")]
@@ -1257,7 +1271,7 @@ def setup_telegram(config_path):
 
 
 JOBS = {"server-check": server_check, "security-check": security_check, "backup-report": backup_report,
-        "leftover-report": leftover_report, "app-security": app_security_report}
+        "leftover-report": leftover_report, "app-security": app_security_report, "disk-scan": disk_scan}
 
 
 WORKER_FAILED = ("bad reply", "check failed", "no answer")

@@ -49,7 +49,7 @@ LIMITS = [("disk_warn", "Disk: warning at % full", 50, 100), ("disk_crit", "Disk
           ("cert_crit_days", "Certificates: critical days before they expire", 1, 120),
           ("update_crit_days", "Security updates: critical after waiting days", 1, 365),
           ("ssh_fail_hour_warn", "Relay: warning at failed SSH logins per hour", 10, 100000)]
-HIDEABLE_TABS = ["board", "details", "models", "room", "history", "shortcuts"]   # Summary and Settings always show
+HIDEABLE_TABS = ["board", "details", "disks", "models", "room", "history", "shortcuts"]   # Summary and Settings always show
 # the Board's columns and how long finished work stays; must match dash_board.py (a test checks)
 BOARD_COLUMNS = ["waiting", "running", "review", "done"]
 BOARD_DONE_HOURS = 48
@@ -152,6 +152,8 @@ def clean_shortcuts(raw, names):
         about = _text(sc.get("about"), f"{name}: description", 200)
         if about:
             entry["about"] = about
+        if sc.get("private") is True:   # shown only to owners (Tailscale owner login, or the dashboard password)
+            entry["private"] = True
         ms = sc.get("machines") or []
         if not isinstance(ms, list) or not all(isinstance(m, str) for m in ms):
             raise SettingsError(f"{name}: machines must be a list of names")

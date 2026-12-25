@@ -1,7 +1,6 @@
 """The Board: which column each thing lands in, the counts, escaping; worker tasks logged when asked and replaced by
 their result; the layout choices read from cookies."""
 import datetime as dt
-import json
 import sqlite3
 import sys
 import tempfile

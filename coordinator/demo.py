@@ -14,6 +14,7 @@ import os
 import random
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -47,6 +48,7 @@ CONFIG = {
     ],
     "backup_schedules": {"Photos (weekly)": "Sun 02:15", "Files (weekly)": "Sun 02:45", "Restore test": "Sun 10:00"},
     "model": None,
+    "disk_scan": False,    # the demo writes its disk history itself (disk_history)
 }
 
 SPECS = {   # cpus, memory GB, [(mount, size GB, used %)], hottest °C, containers
@@ -93,7 +95,113 @@ def facts(name, live=False, word=None):
     }
 
 
-def fake_collect(machine, cfg, live=False, word=None):
+GB = 1e9
+CLEANED, HELD = set(), {}
+
+
+def disk_scan(name, days_ago=0.0):
+    """A made-up `disk scan` answer: folders grow a little each day, so the Changes view has something to show."""
+    if name in ("gpu-box", "laptop"):
+        raise ConnectionError("switched off")
+    home, grow = f"/home/{name}", 1 + (30 - min(days_ago, 30)) / 30
+    data = {"atlas": "/srv", "vault": "/srv/photos", "media": "/srv/films"}.get(name)
+    folders = {f"{home}/projects": 38 * GB, f"{home}/projects/site": 11 * GB * grow,
+               f"{home}/projects/site/node_modules": 2.4 * GB * grow, f"{home}/projects/engine": 21 * GB,
+               f"{home}/projects/engine/target": 13.8 * GB * grow, f"{home}/projects/notes": 0.4 * GB,
+               f"{home}/.cache": 9.1 * GB * grow, f"{home}/.cache/pip": 3.9 * GB, f"{home}/.cache/huggingface": 4.2 * GB,
+               f"{home}/.cache/thumbnails": 0.6 * GB * grow, f"{home}/.cache/mozilla": 0.3 * GB,
+               f"{home}/.local": 4.4 * GB, f"{home}/.local/share/Trash": 1.3 * GB * grow, f"{home}/Downloads": 7.7 * GB,
+               f"{home}/apps": 5.2 * GB * grow, f"{home}/apps/data": 4.8 * GB * grow, f"{home}/.ssh": 0.01 * GB}
+    folders[home] = sum(v for k, v in folders.items() if k.count("/") == 3) + 1.2 * GB
+    if data:
+        folders.update({data: 1400 * GB * grow, f"{data}/library": 1100 * GB * grow, f"{data}/incoming": 300 * GB})
+    tree = [[p, int(n)] for p, n in folders.items()]
+    finds = [("safe", "thumbnails", f"{home}/.cache/thumbnails", "Picture thumbnails", "delete", ""),
+             ("rebuildable", "rust-target", f"{home}/projects/engine/target", "Rust build folder (target)", "hold", ""),
+             ("rebuildable", "node-modules", f"{home}/projects/site/node_modules", "node_modules", "hold",
+              "its project changed 3 days ago; suggested after 30 quiet days" if name == "atlas" else ""),
+             ("rebuildable", "tool-cache", f"{home}/.cache/pip", "Download caches of coding tools", "hold", ""),
+             ("rebuildable", "docker-image", "example/old-photos:1.2", "Unused Docker image", "delete", ""),
+             ("review", "ai-models", f"{home}/.cache/huggingface", "Downloaded AI models", "hold", ""),
+             ("review", "trash", f"{home}/.local/share/Trash", "The desktop Trash", "hold", ""),
+             ("review", "downloads", f"{home}/Downloads/debian-13.iso", "Installer or archive in Downloads", "hold", ""),
+             ("review", "docker-volume", "spare-old_data", "Unused Docker volume", "show", ""),
+             ("safe", "system-logs", "/var/log/journal", "System logs", "show", "")]
+    why = {"thumbnails": "File managers make them again when they show a folder",
+           "rust-target": "cargo build makes it again, after a full compile",
+           "node-modules": "npm, pnpm or yarn install puts it back",
+           "tool-cache": "npm, Cargo, pip, uv, Go, Gradle... download the packages again when they need them",
+           "docker-image": "No container uses it; Docker downloads it again when one needs it",
+           "ai-models": "Slow to download again; only remove models nothing uses",
+           "trash": "Files that were already deleted once", "downloads": "Usually not needed after installing or unpacking",
+           "docker-volume": "May hold an app's data. Look first, then `docker volume rm NAME`",
+           "system-logs": "Needs root: `sudo journalctl --vacuum-size=500M`"}
+    sizes = dict(folders) | {f"{home}/Downloads/debian-13.iso": 0.7 * GB, "example/old-photos:1.2": 1.9 * GB,
+                              "spare-old_data": 0.8 * GB, "/var/log/journal": 2.1 * GB}
+    findings = []
+    for group, kind, path, title, how, note in finds:
+        i = f"{abs(hash((name, path))) % 16 ** 12:012x}"
+        if i in CLEANED:
+            continue
+        findings.append({"id": i, "path": path, "type": "dir", "size": int(sizes[path]), "kind": kind, "note": note,
+                         "in_use": False, "title": title, "group": group, "why": why[kind], "how": how,
+                         "ok": how != "show" and not note})
+    disks_ = [("/", 480 * GB)] + ([(data, 3700 * GB)] if data else [])
+    drives = [{"root": home if m == "/" else m, "mount": m, "total": int(t),
+               "used": int(folders[home] + 30 * GB if m == "/" else folders[m] + 50 * GB)} for m, t in disks_]
+    for dr in drives:
+        dr["free"] = dr["total"] - dr["used"]
+    return {"scanned_at": agent.now_iso(), "took_s": 11.4, "home": home, "roots": [home] + ([data] if data else []),
+            "drives": drives, "tree": tree, "findings": findings,
+            "protected": [[f"{home}/.cache/mozilla", int(0.3 * GB)], [f"{home}/.ssh", int(0.01 * GB)]],
+            "held": [dict(h, id=i) for i, h in HELD.items() if h["machine"] == name], "emptied": 0, "hold_days": 7,
+            "errors": []}
+
+
+DISK_SETTINGS = {}   # machine -> {"clean", "protect"}: what `disk set` changed in the demo
+
+
+def fake_disk(name, words):
+    if words[0] == "scan":
+        return disk_scan(name)
+    if words[0] in ("settings", "set"):
+        d = DISK_SETTINGS.setdefault(name, {"clean": name != "media", "protect": ["~/Pictures"] if name == "media" else []})
+        if words[0] == "set":   # the real rules (facts.disk_set) on a throwaway facts.json
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "facts"))
+            import facts
+            f = Path(tempfile.gettempdir()) / f"agent-dashboard-demo-disk-{name}.json"
+            f.write_text(json.dumps({"disk": d}))
+            out = facts.disk({}, ["set", words[1]] if len(words) == 2 else words, f)
+            if "error" not in out:
+                d.update({"clean": out["clean"], "protect": out["protect"]})
+            return out
+        return {**d, "roots": [], "tree_depth": None, "always": "browsers' profiles, SSH keys, backup destinations"}
+    current = {f["id"]: f for f in disk_scan(name)["findings"]}
+    results = []
+    for i in words[1:]:
+        if words[0] == "clean" and i in current:
+            f = current[i]
+            CLEANED.add(i)
+            did = "deleted" if f["how"] == "delete" else "held"
+            if did == "held":
+                HELD[i] = {"machine": name, "path": f["path"], "kind": f["kind"], "size": f["size"],
+                           "held_at": time.time(), "until": time.time() + 7 * 86400}
+            results.append({"id": i, "ok": True, "path": f["path"], "did": did, "size": f["size"]})
+        elif words[0] in ("restore", "empty") and (i in HELD or i == "all"):
+            for j in [j for j in HELD if HELD[j]["machine"] == name] if i == "all" else [i]:
+                h = HELD.pop(j)
+                if words[0] == "restore":
+                    CLEANED.discard(j)
+                results.append({"id": j, "ok": True, "path": h["path"], "size": h["size"],
+                                "did": "restored" if words[0] == "restore" else "deleted"})
+        else:
+            results.append({"id": i, "ok": False, "error": "not in the last scan's suggestions"})
+    return {"results": results, "held": disk_scan(name)["held"]}
+
+
+def fake_collect(machine, cfg, live=False, word=None, timeout=None):
+    if word and word.startswith("disk "):
+        return {"disk": fake_disk(machine["name"], word.split()[1:])}
     return facts(machine["name"], live, word)
 
 
@@ -119,6 +227,26 @@ def history():
         agent.now_iso = lambda at=at: at.isoformat(timespec="seconds")
         agent.server_check(CONFIG)
     agent.now_iso = real
+    sys.path.insert(0, str(HERE))
+    import disks
+    import room
+    con = disks.connect()
+    for days in (30, 21, 14, 7, 3, 2, 1, 0.05):
+        for m in CONFIG["machines"]:
+            try:
+                disks.save_scan(con, m["name"], disk_scan(m["name"], days), now=time.time() - days * 86400)
+            except ConnectionError:
+                pass
+    usage = {"at": time.time(),
+             "claude": {"limits": [{"name": "Session", "used_pct": 42.0, "resets": time.time() + 2.4 * 3600},
+                                   {"name": "Week (all models)", "used_pct": 91.0, "resets": time.time() + 1.6 * 86400}]},
+             "codex": {"plan": "Plus", "limits": [{"name": "5 hours", "used_pct": 12.0, "resets": time.time() + 3 * 3600},
+                                                  {"name": "Week", "used_pct": 37.0, "resets": time.time() + 4 * 86400}],
+                       "days": [{"date": (dt.date.today() - dt.timedelta(days=13 - i)).isoformat(),
+                                 "tokens": random.Random(i).randint(8000, 400000)} for i in range(14)]}}
+    rc = room.connect(agent.DATA / "room.db")
+    with rc:
+        rc.execute("INSERT OR REPLACE INTO usage VALUES ('laptop', ?, ?)", (time.time(), json.dumps(usage)))
 
 
 def main():

@@ -10,7 +10,7 @@ import app_security
 from dash_base import (
     page_head,
     ago, badge, clock_text, DATA, db, duration, esc, icon, LATE_HOURS, ms_text, page, parse, pretty, run_state,
-    summary_badge, switch, when, choice,
+    summary_badge, switch, when, choice, is_owner,
 )
 from dash_live import backup_rows, dash, live_update_clear, machine_tile, machines_summary, short_os
 
@@ -284,7 +284,9 @@ def models_page(config_path):
     cfg = json.loads(Path(config_path).read_text()) if Path(config_path).is_file() else {}
     tiles = {t["name"]: t for t in machines_summary(config_path)["machines"]}
     gpu = [m for m in cfg.get("machines") or [] if m.get("ai") or tiles.get(m["name"], {}).get("ai")]
-    body = [page_head("Models", "The GPU machines, their models, and the workers' tasks."), running_now(tiles),
+    import dash_usage
+    body = [page_head("Models", "Plan use, the GPU machines, their models, and the workers' tasks."), running_now(tiles),
+            dash_usage.section(),
             f'<h2>{icon("cpu")}GPU machines <span class="muted">live · Ollama</span></h2>']
     body.append('<div class="grid machines">' + "".join(model_card(m, tiles.get(m["name"], {})) for m in gpu) + "</div>"
                 if gpu else '<p class="muted">No GPU machine yet: add "ai": true to one in config.json.</p>')
@@ -1019,7 +1021,9 @@ def shortcut_card(sc, tiles, i=0):
         word = "up" if state == "up" else "off" if t and t.get("off") else "down" if t else "not checked"
         chips.append(f'<span class="badge {state}" title="{esc(name)}: {word}">{icon("server")}{esc(name)}</span>')
     return (f'<a class="card scard" data-sc="{i}" draggable="false" href="{esc(url)}" target="_blank" rel="noopener noreferrer">'
-            f'<div class="head">{icon("link")}<b>{esc(sc.get("name") or url)}</b></div>'
+            f'<div class="head">{icon("link")}<b>{esc(sc.get("name") or url)}</b>'
+            + (f'<span class="badge info private" title="Shown only after signing in">{icon("lock")}sign-in only</span>'
+               if sc.get("private") else "") + '</div>'
             + (f'<div class="muted small">{esc(sc["about"])}</div>' if sc.get("about") else "")
             + f'<div class="small url">{esc(url)}</div>'
             f'<div class="on"><span class="muted small">Runs on</span>{"".join(chips) or "<span class=muted>—</span>"}'
@@ -1030,7 +1034,8 @@ def shortcuts_page(config_path):
     cfg = json.loads(Path(config_path).read_text()) if Path(config_path).is_file() else {}
     shortcuts = cfg.get("shortcuts") or []
     tiles = {t["name"]: t for t in machines_summary(config_path)["machines"]} if shortcuts else {}
-    cards = "".join(shortcut_card(sc, tiles, i) for i, sc in enumerate(shortcuts) if isinstance(sc, dict))
+    cards = "".join(shortcut_card(sc, tiles, i) for i, sc in enumerate(shortcuts)
+                    if isinstance(sc, dict) and (is_owner() or not sc.get("private")))
     add = f'<button type="button" class="addtile" data-kind="sc">{icon("plus")}Add shortcut</button>'
     head, tail = edit_mode_parts()
     body = (head + page_head("Shortcuts", "The lab's apps, and the machines they run on.", edit_button(), " data-editanchor")

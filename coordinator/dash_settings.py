@@ -4,7 +4,7 @@ clicking a card opens the same panel. Changes go to POST /api/settings (settings
 panel reads GET /api/settings/data. Imports only dash_base, like the other pages."""
 from pathlib import Path
 
-from dash_base import esc, icon, page
+from dash_base import esc, icon, is_owner, page
 from dash_tour import TOUR_LINK, TOUR_TAIL, tour_head
 import settings as st
 
@@ -27,7 +27,7 @@ def badges(names):
 
 
 def page_shortcuts(cfg):
-    scs = [s for s in cfg.get("shortcuts") or [] if isinstance(s, dict)]
+    scs = [s for s in cfg.get("shortcuts") or [] if isinstance(s, dict) and (is_owner() or not s.get("private"))]
     add = f'<button class="sbtn primary" data-add-sc>{icon("plus")}Add shortcut</button>'
     if not scs:
         return head("Shortcuts", "The apps on the Shortcuts tab, and the machines they run on.") + (
@@ -35,7 +35,8 @@ def page_shortcuts(cfg):
             f'<div style="margin-top:14px">{add}</div></div>')
     rows = "".join(
         f'<tr draggable="true" data-row="{i}"><td class="grip" title="Drag to reorder">{icon("grip-vertical")}</td>'
-        f'<td><b>{esc(s.get("name", ""))}</b><div class="sub">{esc(s.get("about", ""))}</div></td>'
+        f'<td><b>{esc(s.get("name", ""))}</b>' + (" <span class='sub'>(sign-in only)</span>" if s.get("private") else "")
+        + f'<div class="sub">{esc(s.get("about", ""))}</div></td>'
         f'<td class="sub url">{esc(s.get("url", ""))}</td><td>{badges(s.get("machines") or [])}</td>'
         f'<td class="act"><button class="sbtn" data-edit-sc="{i}">Edit</button></td></tr>' for i, s in enumerate(scs))
     return (head("Shortcuts", "Shown on the Shortcuts tab in this order. Drag the handle to reorder.", add)
@@ -71,7 +72,7 @@ def switch_input(name, on, label):
             f'aria-label="{esc(label)}"><span></span></label>')
 
 
-TAB_NAMES = {"board": "Board", "details": "Details", "models": "Models", "room": "Room", "history": "History",
+TAB_NAMES = {"board": "Board", "details": "Details", "disks": "Disks", "models": "Models", "room": "Room", "history": "History",
              "shortcuts": "Shortcuts"}
 
 
@@ -244,11 +245,11 @@ table.slist tr.dragging td { opacity:.4 } table.slist tr.over td { box-shadow:in
 .frow { display:grid; grid-template-columns:minmax(200px, 320px) 1fr; gap:14px; align-items:center; padding:11px 0; border-top:1px solid var(--line) }
 .frow:first-child { border-top:0 } .frow .lbl b { display:block; font-weight:500 } .frow .lbl span { color:var(--muted); font-size:12.5px }
 .frow > div:last-child { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
-.settings input:not([type=checkbox]), .settings select, .spanel input:not([type=checkbox]), dialog.sdlg input:not([type=checkbox]) {
+.settings input:not([type=checkbox]), .settings select, .spanel input:not([type=checkbox]), .spanel textarea, dialog.sdlg input:not([type=checkbox]) {
   font:inherit; font-size:13.5px; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:6px;
   padding:7px 10px; width:100%; min-width:0 }
 .settings input.num { max-width:120px } .settings select { max-width:240px }
-.settings input:focus, .settings select:focus, .spanel input:focus, dialog.sdlg input:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:transparent }
+.settings input:focus, .settings select:focus, .spanel input:focus, .spanel textarea:focus, dialog.sdlg input:focus { outline:2px solid var(--accent); outline-offset:-1px; border-color:transparent }
 .fhead { font-size:13px; font-weight:600; color:var(--muted); margin:18px 0 8px; text-transform:none; letter-spacing:normal }
 .settings input[type=time] { max-width:130px }
 .brow { display:grid; grid-template-columns:2fr 1fr auto; gap:8px; align-items:center; margin:6px 0 }
@@ -277,6 +278,9 @@ table.slist tr.dragging td { opacity:.4 } table.slist tr.over td { box-shadow:in
 .spanel > .pfoot { padding:12px 18px; border-top:1px solid var(--line); display:flex; gap:8px; align-items:center }
 .spanel > .pfoot .grow { flex:1 }
 .opt { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:6px 0 }
+.spanel .diskset { border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:10px }
+.spanel .diskset > b { font-size:13.5px; color:var(--fg); font-weight:600 }
+.spanel textarea { font:12.5px/1.5 ui-monospace,monospace; resize:vertical; min-height:84px }
 .opt b { display:block; font-weight:500; font-size:13.5px; color:var(--fg) } .opt span.d { color:var(--muted); font-size:12.5px }
 .spanel .lrow { display:grid; grid-template-columns:1fr 2fr auto; gap:6px; margin-bottom:6px }
 .chips { display:flex; flex-wrap:wrap; gap:6px }
@@ -401,12 +405,14 @@ SETTINGS_JS = r"""(function () {
       '<label class="f">Address<input name="url" maxlength="500" value="' + esc(s.url) + '" placeholder="https://app.example"></label>' +
       '<label class="f"><span>What it is <span class="h">(optional)</span></span><input name="about" maxlength="200" value="' +
       esc(s.about || "") + '" placeholder="What the app is for"></label>' +
+      '<label class="f"><span><input type="checkbox" name="private"' + (s.private ? " checked" : "") +
+      '> Sign-in only <span class="h">(hidden until someone signs in as the owner)</span></span></label>' +
       '<div class="f">Runs on' + (names.length ? chips(names, s.machines || []) : '<span class="h">no machines yet</span>') + "</div>" +
       (i == null ? "" : '<div class="dzone"><button type="button" class="sbtn danger" data-sc-remove>Remove this shortcut</button>' +
         "<p>It disappears from the Shortcuts tab. The app itself isn't touched.</p></div>"),
       function (msg, button) {
         var b = q(".pbody", panel), v = { name: q("[name=name]", b).value, url: q("[name=url]", b).value, about: q("[name=about]", b).value,
-          machines: qa(".chip[aria-pressed=true]", b).map(function (c) { return c.dataset.chip; }) };
+          private: q("[name=private]", b).checked, machines: qa(".chip[aria-pressed=true]", b).map(function (c) { return c.dataset.chip; }) };
         var next = list.slice(); if (i == null) next.push(v); else next[i] = v;
         return post({ what: "shortcuts", shortcuts: next }, msg, button);
       });
@@ -416,6 +422,48 @@ SETTINGS_JS = r"""(function () {
       post({ what: "shortcuts", shortcuts: list.filter(function (_, k) { return k !== i; }) }, q(".pfoot .msg", panel), rm)
         .then(function (j) { if (j) { closePanel(true); toast("Removed " + s.name); reloadSoon(); } });
     };
+  }
+
+  // ---------- the machine's own disk settings (facts.json "disk" on that machine: clean, protect)
+  var diskWas = null;   // what the machine said, to send only a real change
+  function loadDisk(name) {
+    diskWas = null;
+    var box = q("[data-diskset]", panel);
+    fetch("/api/disk/settings?m=" + encodeURIComponent(name)).then(function (r) { return r.json(); }).then(function (d) {
+      if (!box.isConnected) return;
+      if (d.error) { box.innerHTML = "<b>Disk clean-up</b><span class=\"h\">" + esc(d.error) + "</span>"; return; }
+      diskWas = { clean: !!d.clean, protect: (d.protect || []).join("\n") };
+      box.innerHTML = "<b>Disk clean-up</b>" +
+        '<div class="opt"><div><b>Clean-up from the Disks tab</b><span class="d">Off: the machine is only scanned. On: what you tick ' +
+        "there is deleted or moved to its holding folder, after the machine checks every rule again.</span></div>" +
+        '<label class="switch"><input type="checkbox" name="disk_clean"' + (d.clean ? " checked" : "") +
+        ' aria-label="Clean-up from the Disks tab"><span></span></label></div>' +
+        '<label class="f"><span>Protected folders <span class="h">(one per line, starting with / or ~/; nothing inside is ever suggested)</span></span>' +
+        '<textarea name="disk_protect" rows="4" spellcheck="false" placeholder="~/Pictures">' + esc(diskWas.protect) + "</textarea></label>" +
+        '<span class="h">Always protected: ' + esc(d.always || "") + ".</span>";
+    }).catch(function () { if (box.isConnected) box.innerHTML = '<b>Disk clean-up</b><span class="h">The machine didn\'t answer.</span>'; });
+  }
+  function diskChange(b) {
+    var c = q("[name=disk_clean]", b), t = q("[name=disk_protect]", b);
+    if (!diskWas || !c || !t) return null;
+    var lines = t.value.split("\n").map(function (s) { return s.trim(); }).filter(Boolean);
+    var out = {};
+    if (c.checked !== diskWas.clean) out.clean = c.checked;
+    if (lines.join("\n") !== diskWas.protect) out.protect = lines;
+    return Object.keys(out).length ? out : null;
+  }
+  function saveDisk(name, change, msg, button) {
+    if (button) button.disabled = true;
+    return fetch("/api/disk", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ machine: name, action: "settings", settings: change }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) { say(msg, "Disk settings not saved: " + j.error, false); return false; }
+        diskWas = { clean: !!j.clean, protect: (j.protect || []).join("\n") };
+        return true;
+      })
+      .catch(function (e) { say(msg, "Disk settings not saved: " + e.message, false); return false; })
+      .finally(function () { if (button) button.disabled = false; });
   }
 
   function machinePanel(name) {
@@ -437,6 +485,7 @@ SETTINGS_JS = r"""(function () {
     openPanel(m.name,
       '<div class="sub">' + esc(m.how) + (m.fixed.length ? " · " + esc(m.fixed.join(" · ")) : "") + "</div>" +
       "<div>" + flags + "</div>" + lists +
+      '<div class="diskset" data-diskset><b>Disk clean-up</b><span class="h">Asking ' + esc(m.name) + " for its settings…</span></div>" +
       '<label class="f">Name<input name="newname" maxlength="31" value="' + esc(m.name) + '"' + (m.locked || m.local ? " disabled" : "") + "></label>" +
       '<div class="dzone">' + end + "</div>",
       function (msg, button) {
@@ -445,11 +494,16 @@ SETTINGS_JS = r"""(function () {
         Object.keys(data.lists).forEach(function (k) {
           o[k] = q("[name=" + k + "]", b).value.split(",").map(function (s) { return s.trim(); }).filter(Boolean); });
         var newname = q("[name=newname]", b).value.trim();
+        var disk = diskChange(b);
         return post({ what: "machine", machine: m.name, options: o }, msg, button).then(function (j) {
+          if (!j || !disk) return j;
+          return saveDisk(m.name, disk, msg, button).then(function (ok) { return ok ? j : null; });
+        }).then(function (j) {
           if (!j || !newname || newname === m.name) return j;
           return post({ what: "rename", machine: m.name, name: newname }, msg, button);
         });
       });
+    loadDisk(m.name);
     var rm = q("[data-m-remove]", panel);
     if (rm) rm.onclick = function () {
       if (!armed(rm, "Click again to remove " + m.name)) return;

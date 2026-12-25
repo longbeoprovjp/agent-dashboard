@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, at TEXT NOT NULL, a
   kind TEXT NOT NULL DEFAULT 'message', text TEXT NOT NULL, ref TEXT);
 CREATE TABLE IF NOT EXISTS lab_seen (key TEXT PRIMARY KEY, state TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS here (name TEXT PRIMARY KEY, model TEXT, seen REAL);
+CREATE TABLE IF NOT EXISTS usage (source TEXT PRIMARY KEY, at REAL, data TEXT);
 """
 MAX_TEXT = 4000
 MENTION = re.compile(r"@([A-Za-z][\w-]*)")
@@ -93,7 +94,7 @@ def here(con):
 
 def serve(con, direct, after, stdin=None, stdout=None, tick=1.0, clock=time.time):
     """The laptop's end of the room, over SSH: JSON lines both ways until it hangs up. Out: {"direct": names the
-    dashboard asks itself, "last": id}, then every message the user writes. In: {"here": {name: model}} (model null: its machine is off) or an answer
+    dashboard asks itself, "last": id}, then every message the user writes. In: {"here": {name: model}} (model null: its machine is off), {"usage": plan use} or an answer
     {"name", "text", "ref", "error"}. after: the last message id it has handled (-1: start with new ones)."""
     fd, stdout = (stdin or sys.stdin).fileno(), stdout or sys.stdout
     send = lambda d: print(json.dumps(d), file=stdout, flush=True)
@@ -111,7 +112,11 @@ def serve(con, direct, after, stdin=None, stdout=None, tick=1.0, clock=time.time
             *whole, rest = (rest + got).split(b"\n")
             for line in whole:
                 d = json.loads(line)
-                if isinstance(d.get("here"), dict):
+                if isinstance(d.get("usage"), dict):    # the laptop's Claude and Codex plan use (workers/ai_usage.py)
+                    with con:
+                        con.execute("INSERT OR REPLACE INTO usage VALUES ('laptop', ?, ?)",
+                                    (clock(), json.dumps(d["usage"])[:20000]))
+                elif isinstance(d.get("here"), dict):
                     names, seen = {str(n): m and str(m) for n, m in d["here"].items() if NAME.fullmatch(str(n)) and n != "you"}, 0.0
                     with con:
                         con.execute("DELETE FROM here")
@@ -129,6 +134,15 @@ def serve(con, direct, after, stdin=None, stdout=None, tick=1.0, clock=time.time
     finally:
         with con:
             con.execute("UPDATE here SET seen = 0")
+
+
+def usage(con):
+    """The latest plan use the laptop sent: ({"claude": ..., "codex": ...}, when it arrived) or (None, None)."""
+    r = con.execute("SELECT data, at FROM usage WHERE source = 'laptop'").fetchone()
+    try:
+        return (json.loads(r[0]), r[1]) if r else (None, None)
+    except ValueError:
+        return None, None
 
 
 def note_lab_jobs(con, tiles):
