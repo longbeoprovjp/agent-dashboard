@@ -1,4 +1,4 @@
-"""update_ctl.py on Arch (the Precision): status from pacman, buttons through request files for a root path unit."""
+"""update_ctl.py on Arch (the GPU box): status from pacman, buttons through request files for a root path unit."""
 import json
 import sys
 import tempfile

@@ -2,7 +2,7 @@
 """Ollama token counter: sits on Ollama's usual port, passes every request through to Ollama on a private port,
 and adds up tokens in/out per model per hour in SQLite. Ollama itself only reports counts per reply.
 
-Runs on a GPU machine (Precision, Supermicro), standard library only:
+Runs on a GPU machine (GPU box, GPU server), standard library only:
     OLLAMA_HOST=127.0.0.1:11435 ollama serve          # Ollama moves to a private port
     python3 ollama_counter.py --listen 100.x.y.z:11434 --upstream http://127.0.0.1:11435 --db ~/ollama-tokens.db
 

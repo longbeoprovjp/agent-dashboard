@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "coordinator"))
 import dash_pages  # noqa: E402
 
-TILES = {"machines": [{"name": "backupbox", "up": True}, {"name": "supermicro", "up": False, "off": True},
+TILES = {"machines": [{"name": "backupbox", "up": True}, {"name": "gpuserver", "up": False, "off": True},
                       {"name": "optiplex", "up": False}]}
 
 
@@ -24,14 +24,14 @@ class ShortcutsTest(unittest.TestCase):
 
     def test_cards_and_machine_states(self):
         html, _ = self.page({"shortcuts": [
-            {"name": "Lab chat", "url": "http://100.64.0.1:8180", "machines": ["backupbox", "supermicro"],
+            {"name": "Lab chat", "url": "http://100.64.0.1:8180", "machines": ["backupbox", "gpuserver"],
              "about": "Open WebUI <b>"},
             {"name": "Forgejo", "url": "http://100.64.0.2:3010", "machines": ["optiplex", "ghost"]}]})
         self.assertIn('href="http://100.64.0.1:8180"', html)
         self.assertIn('rel="noopener noreferrer"', html)
         self.assertIn("Open WebUI &lt;b&gt;", html)
         self.assertIn('class="badge up" title="backupbox: up"', html)
-        self.assertIn('title="supermicro: off"', html)
+        self.assertIn('title="gpuserver: off"', html)
         self.assertIn('class="badge down" title="optiplex: down"', html)
         self.assertIn('title="ghost: not checked"', html)
         self.assertIn('href="/shortcuts" class="on"', html)

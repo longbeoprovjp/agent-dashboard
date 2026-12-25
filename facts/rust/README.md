@@ -11,7 +11,7 @@ cd facts/rust
 cargo test --release
 cargo build --release --target x86_64-unknown-linux-musl     # -> target/x86_64-unknown-linux-musl/release/agent-facts
 python3 compare.py --config <some facts.json>                # facts.py and the binary side by side on this machine
-python3 compare.py --config <some facts.json> wake precision # one word set only
+python3 compare.py --config <some facts.json> wake gpubox # one word set only
 ```
 
 `.cargo/config.toml` builds the bundled SQLite (the Ollama token counter) with gcc, since no musl C compiler is

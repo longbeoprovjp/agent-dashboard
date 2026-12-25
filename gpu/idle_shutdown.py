@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Idle shutdown for an on-demand GPU machine (Supermicro): powers off after IDLE_MINUTES with nothing going on.
+"""Idle shutdown for an on-demand GPU machine (GPU server): powers off after IDLE_MINUTES with nothing going on.
 It is started again with IPMI power on (dashboard "Power on", agent.py power <machine> on, through backupbox).
 
 Busy (any one keeps it on, and restarts the idle clock):
@@ -54,7 +54,7 @@ def run(cmd, timeout=20):   # running_work's runner, as in update_ctl.py
 # ---------- running work (copied from updates/update_ctl.py: keep the two alike) ----------
 GPU_IGNORE = ("ollama",)   # a loaded model isn't work: Ollama unloads it by itself, and a request in flight shows as GPU use
 WORK_CPU_SECONDS = 60      # a program started from a login counts once it has used this much CPU time
-# Services that run what a person sends them (the Precision's remote shell): what runs under them is a person's work
+# Services that run what a person sends them (the GPU box's remote shell): what runs under them is a person's work
 SHELL_UNITS = ("tailcat-cmd.service", "sshd.service", "ssh.service")
 WORK_MAX = 6
 

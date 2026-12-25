@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::net::UdpSocket;
 
-/// {"wake": {"precision": {"mac": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}}}
+/// {"wake": {"gpubox": {"mac": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}}}
 pub fn wake(cfg: &Value, name: &str) -> Value {
     let Some(w) = obj_or_empty(cfg, "wake").get(name).filter(|w| truthy(Some(w))) else {
         return json!({"error": format!("'{name}' is not in facts.json's wake list")});
@@ -129,8 +129,8 @@ fn magic_packet(mac: &str) -> Option<Vec<u8>> {
 
 /// "status", "on", or "soft" (a press of the power button: the OS shuts down cleanly; the dashboard's Power off).
 /// Never a hard "off", which cuts power like pulling the plug.
-/// {"ipmi": {"supermicro": {"host": "192.168.1.120", "user": "poweron",
-///                          "password_file": "~/.config/supermicro-ipmi/password", "cipher": 3}}}
+/// {"ipmi": {"gpuserver": {"host": "192.168.1.120", "user": "poweron",
+///                          "password_file": "~/.config/gpuserver-ipmi/password", "cipher": 3}}}
 pub fn power(cfg: &Value, name: &str, action: &str) -> Value {
     power_with(cfg, name, action, "ipmitool")
 }
@@ -219,16 +219,16 @@ esac
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(d.join("state"), "off\n").unwrap();
         let t = tool.to_str().unwrap();
-        let cfg = json!({"ipmi": {"supermicro": {"host": "192.0.2.1", "user": "poweron", "password_file": d.join("pw"), "cipher": 3}}});
-        assert_eq!(power_with(&cfg, "supermicro", "status", t), json!({"machine": "supermicro", "power": "off"}));
-        assert_eq!(power_with(&cfg, "supermicro", "on", t), json!({"machine": "supermicro", "power": "off", "sent": "on"}));
-        assert_eq!(power_with(&cfg, "supermicro", "on", t), json!({"machine": "supermicro", "power": "on"}));
-        assert_eq!(power_with(&cfg, "supermicro", "soft", t), json!({"machine": "supermicro", "power": "on", "sent": "soft"}));
-        assert_eq!(power_with(&cfg, "supermicro", "soft", t), json!({"machine": "supermicro", "power": "off"}));
+        let cfg = json!({"ipmi": {"gpuserver": {"host": "192.0.2.1", "user": "poweron", "password_file": d.join("pw"), "cipher": 3}}});
+        assert_eq!(power_with(&cfg, "gpuserver", "status", t), json!({"machine": "gpuserver", "power": "off"}));
+        assert_eq!(power_with(&cfg, "gpuserver", "on", t), json!({"machine": "gpuserver", "power": "off", "sent": "on"}));
+        assert_eq!(power_with(&cfg, "gpuserver", "on", t), json!({"machine": "gpuserver", "power": "on"}));
+        assert_eq!(power_with(&cfg, "gpuserver", "soft", t), json!({"machine": "gpuserver", "power": "on", "sent": "soft"}));
+        assert_eq!(power_with(&cfg, "gpuserver", "soft", t), json!({"machine": "gpuserver", "power": "off"}));
         assert!(fs::read_to_string(d.join("calls")).unwrap().contains("-C 3 -H 192.0.2.1 -U poweron"));
         assert!(power_with(&cfg, "optiplex", "on", t).get("error").is_some());
-        assert!(power_with(&cfg, "supermicro", "off", t).get("error").is_some()); // never a hard off
-        assert!(power_with(&cfg, "supermicro", "cycle", t).get("error").is_some());
+        assert!(power_with(&cfg, "gpuserver", "off", t).get("error").is_some()); // never a hard off
+        assert!(power_with(&cfg, "gpuserver", "cycle", t).get("error").is_some());
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -237,11 +237,11 @@ esac
         let d = std::env::temp_dir().join(format!("wake-add-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         let p = d.join("facts.json");
-        fs::write(&p, r#"{"smart": [1], "wake": {"precision": {"mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255"}}}"#).unwrap();
+        fs::write(&p, r#"{"smart": [1], "wake": {"gpubox": {"mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255"}}}"#).unwrap();
         assert_eq!(wake_add(&p, "office-pc", "AA-BB-CC-DD-EE-02", "192.168.1.255")["changed"], json!(true));
         let v: Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["smart"], json!([1]));
-        assert_eq!(v["wake"]["precision"]["mac"], json!("aa:bb:cc:dd:ee:01"));
+        assert_eq!(v["wake"]["gpubox"]["mac"], json!("aa:bb:cc:dd:ee:01"));
         assert_eq!(v["wake"]["office-pc"], json!({"mac": "aa:bb:cc:dd:ee:02", "broadcast": "192.168.1.255"}));
         assert!(d.join("facts.json.before-wake-office-pc").exists());
         assert_eq!(wake_add(&p, "office-pc", "aa:bb:cc:dd:ee:02", "192.168.1.255")["changed"], json!(false));
@@ -256,8 +256,8 @@ esac
         let p = magic_packet("aa:bb:cc:dd:ee:01").unwrap();
         assert_eq!(p.len(), 6 + 16 * 6);
         assert_eq!(&p[6..12], &[0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01]);
-        let cfg = json!({"wake": {"precision": {"mac": "AA-BB-CC-DD-EE-01", "broadcast": "127.0.0.1", "port": 9}}});
-        assert_eq!(wake(&cfg, "precision"), json!({"sent": "precision", "mac": "aa:bb:cc:dd:ee:01"}));
+        let cfg = json!({"wake": {"gpubox": {"mac": "AA-BB-CC-DD-EE-01", "broadcast": "127.0.0.1", "port": 9}}});
+        assert_eq!(wake(&cfg, "gpubox"), json!({"sent": "gpubox", "mac": "aa:bb:cc:dd:ee:01"}));
         assert!(wake(&cfg, "optiplex").get("error").is_some());
         assert!(wake(&json!({"wake": {"x": {"mac": "nope"}}}), "x").get("error").is_some());
     }

@@ -42,7 +42,7 @@ class LeftoversTest(unittest.TestCase):
         left = {"docker": facts.docker_leftovers(json.dumps(DF)), "logs_gb": 3.6, "apt_cache_gb": 0.2,
                 "old_copies": {"count": 112, "older_than_90_days": 3, "gb": 0.008}}
         head, text = leftovers.report({"optiplex": left, "relay": {"docker": None, "logs_gb": {"error": "x"}, "old_copies":
-                                       {"count": 2, "older_than_90_days": 0, "gb": 0}}, "supermicro": "off or not answering"})
+                                       {"count": 2, "older_than_90_days": 0, "gb": 0}}, "gpuserver": "off or not answering"})
         self.assertEqual(head, "About 37 GB of leftovers")
         self.assertIn("nothing was deleted", text)
         self.assertIn("1 unused Docker image (a:old): 2.5 GB", text)
@@ -51,7 +51,7 @@ class LeftoversTest(unittest.TestCase):
         self.assertNotIn("update packages", text)
         self.assertIn("112 old copies (.before-*, .bak), 3 older than 90 days", text)
         self.assertIn("relay: nothing worth deleting (couldn't read: logs)", text)
-        self.assertIn("Not checked: supermicro (off or not answering)", text)
+        self.assertIn("Not checked: gpuserver (off or not answering)", text)
 
     def test_job_posts_to_the_room(self):
         def fake(m, cfg, word=None):

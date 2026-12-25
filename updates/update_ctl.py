@@ -8,7 +8,7 @@ five words and nothing else:
     update          starts home-update.service, which installs every waiting update as root
     restart         restarts the machine in one minute
     restart-cancel  cancels that restart (or a planned power-off)
-    poweroff        switches the machine off in one minute (Arch/CachyOS only: the Precision; Wake-on-LAN starts it)
+    poweroff        switches the machine off in one minute (Arch/CachyOS only: the GPU box; Wake-on-LAN starts it)
     sleep           suspends the machine now (Debian/Mint with the sudo rule: Ki, whose USB network adapter wakes it
                     from sleep but not from a full shutdown; the dashboard's Power on sends the wake packet)
     work            what is running that a restart or power-off would cut short (see running_work)
@@ -20,7 +20,7 @@ restart, poweroff and sleep refuse while running_work finds something, and say w
 Root work goes through sudo rules for these exact command lines (install-updates.sh), so no password is stored
 anywhere. Standard library only; prints one JSON object.
 
-Arch/CachyOS (the Precision, install-updates-arch.sh): the script runs under tailcat's service, which has
+Arch/CachyOS (the GPU box, install-updates-arch.sh): the script runs under tailcat's service, which has
 NoNewPrivileges, so sudo can't work there. Instead it drops an empty file named after the word into REQUESTS, and a
 root path unit (agent-update-req) does the action; the file's name is the only thing it reads. Updates there are
 manual: nothing installs by itself.
@@ -48,7 +48,7 @@ SUDO = {
 # ---------- running work (the same function is in gpu/idle_shutdown.py: keep the two alike) ----------
 GPU_IGNORE = ("ollama",)   # a loaded model isn't work: Ollama unloads it by itself, and a request in flight shows as GPU use
 WORK_CPU_SECONDS = 60      # a program started from a login counts once it has used this much CPU time
-# Services that run what a person sends them (the Precision's remote shell): what runs under them is a person's work
+# Services that run what a person sends them (the GPU box's remote shell): what runs under them is a person's work
 SHELL_UNITS = ("tailcat-cmd.service", "sshd.service", "ssh.service")
 WORK_MAX = 6
 

@@ -17,7 +17,7 @@ FACTS = {
     "optiplex": {"backups": [{"name": "Immich (weekly)", "age_hours": 9.2, "last_line": "done"},
                                  {"name": "Book Archive", "age_hours": 300, "max_age_hours": 192, "last_line": "done"}]},
     "inspiron": {"backups": [{"name": "Photos", "age_hours": 3, "failed": True, "last_line": "FAILED: x"}]},
-    "supermicro": {"power": "off"},
+    "gpuserver": {"power": "off"},
 }
 
 

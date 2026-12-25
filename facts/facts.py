@@ -18,7 +18,7 @@ Optional settings: facts.json next to this file, e.g. {"backup_logs": [{"name": 
 "/dev/disk/by-id/ata-MODEL_SERIAL", "type": "sat"}]}.
 
 SMART (drive health) needs root to read, so it runs `sudo -n` with one exact command line, which a sudoers rule
-must allow (see install-smart-sudo.sh). Where sudo is blocked (the Precision's tailcat service has
+must allow (see install-smart-sudo.sh). Where sudo is blocked (the GPU box's tailcat service has
 NoNewPrivileges), a drive entry has "cache": a file a root timer fills with the same smartctl output. It never wakes a sleeping drive (-n standby) and reports a drive that is
 unplugged or switched off as "not connected" instead of an error.
 """
@@ -569,7 +569,7 @@ MAC = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 def wake(cfg, name):
     """Wake-on-LAN magic packet for one machine named in facts.json (the only thing this can wake):
-    {"wake": {"precision": {"mac": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}}}"""
+    {"wake": {"gpubox": {"mac": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}}}"""
     w = (cfg.get("wake") or {}).get(name)
     if not w:
         return {"error": f"{name!r} is not in facts.json's wake list"}
@@ -636,8 +636,8 @@ def power(cfg, name, action):
     """IPMI power for a machine named in facts.json, through its BMC with an operator-only account (it can switch
     power, nothing else): "status", "on", or "soft" (a press of the power button: the OS shuts down cleanly; the
     dashboard's Power off). Never a hard "off", which cuts power like pulling the plug.
-    {"ipmi": {"supermicro": {"host": "192.168.1.120", "user": "poweron",
-                             "password_file": "~/.config/supermicro-ipmi/password", "cipher": 3}}}"""
+    {"ipmi": {"gpuserver": {"host": "192.168.1.120", "user": "poweron",
+                             "password_file": "~/.config/gpuserver-ipmi/password", "cipher": 3}}}"""
     p = (cfg.get("ipmi") or {}).get(name)
     if not p:
         return {"error": f"{name!r} is not in facts.json's ipmi list"}

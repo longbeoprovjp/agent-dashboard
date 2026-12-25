@@ -1,5 +1,5 @@
 //! Drive health (SMART). Reading it needs root, so it runs `sudo -n` with one exact command line that a sudoers rule
-//! allows (install-smart-sudo.sh). Where sudo is blocked (the Precision's tailcat service has NoNewPrivileges), a drive
+//! allows (install-smart-sudo.sh). Where sudo is blocked (the GPU box's tailcat service has NoNewPrivileges), a drive
 //! entry has "cache": a file a root timer fills with the same smartctl output. It never wakes a sleeping drive
 //! (-n standby) and reports a drive that is unplugged or switched off as "not connected" instead of an error.
 

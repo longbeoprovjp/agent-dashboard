@@ -6,8 +6,8 @@
     python3 agent.py runs                 # recent runs
     python3 agent.py show RUN_ID          # every step of one run
     python3 agent.py test-alert           # one test notification to the phone (config: alerts)
-    python3 agent.py wake precision       # Wake-on-LAN, sent by the machine in its "wake_via" (backupbox)
-    python3 agent.py power supermicro on  # status | on: IPMI through the machine in its "power_via" (backupbox)
+    python3 agent.py wake gpubox       # Wake-on-LAN, sent by the machine in its "wake_via" (backupbox)
+    python3 agent.py power gpuserver on  # status | on: IPMI through the machine in its "power_via" (backupbox)
     python3 agent.py updates backupbox update # status | update | restart | restart-cancel (install-updates.sh)
 
 Design: plain code collects facts and applies rules (reliable, no model needed); the model, when configured,
@@ -363,7 +363,7 @@ def control(cfg, name, word, source="command line"):
     if word not in UPDATE_WORDS and word != "work":
         return {"error": f"unknown action {word!r}"}
     if word in ("poweroff", "poweroff-force") and m and m.get("power_via"):
-        # A machine with a BMC (the Supermicro): IPMI "soft" through backupbox, a press of the power button, so Debian
+        # A machine with a BMC (the GPU server): IPMI "soft" through backupbox, a press of the power button, so Debian
         # shuts down cleanly. Not while it's installing updates, and not while work runs unless the person said so.
         if m.get("updates") and control(cfg, name, "status").get("running"):
             return {"error": f"{name} is installing updates; switch it off once they're done"}

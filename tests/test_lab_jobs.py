@@ -48,14 +48,14 @@ class ReadTest(unittest.TestCase):
 
 class PageTest(unittest.TestCase):
     def test_running_now(self):
-        tiles = {"supermicro": {"lab_jobs": [{"id": "r", "name": "nightly-train: epochs <1-5>", "state": "running",
+        tiles = {"gpuserver": {"lab_jobs": [{"id": "r", "name": "nightly-train: epochs <1-5>", "state": "running",
                                               "done": 50, "total": 200, "unit": "jobs", "age_s": 5,
                                               "started": "2026-12-12T10:00:00-06:00"}]},
                  "backupbox": {"lab_jobs": []}}
         html = dashboard.running_now(tiles)
         self.assertIn("nightly-train: epochs &lt;1-5&gt;", html)
         self.assertIn("50 of 200 jobs", html)
-        self.assertIn("supermicro", html)
+        self.assertIn("gpuserver", html)
         self.assertIn("Nothing running", dashboard.running_now({"backupbox": {}}))
 
     def test_tile_passes_jobs_through(self):

@@ -1,4 +1,4 @@
-"""facts.py on Arch/CachyOS (the Precision): pending pacman updates, and AppImage mounts left out of the disks."""
+"""facts.py on Arch/CachyOS (the GPU box): pending pacman updates, and AppImage mounts left out of the disks."""
 import sys
 import unittest
 from pathlib import Path

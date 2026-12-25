@@ -210,7 +210,7 @@ def room_con():
 
 
 def room_workers(config_path):
-    """Models the room can ask, from config.json: "room": {"supermicro": {"url": "http://...:11434", "model": "..."}}."""
+    """Models the room can ask, from config.json: "room": {"gpuserver": {"url": "http://...:11434", "model": "..."}}."""
     cfg = json.loads(Path(config_path).read_text())
     return {k.lower(): v for k, v in (cfg.get("room") or {}).items() if v.get("url") and v.get("model")}
 
@@ -281,7 +281,7 @@ def power_state(cfg, name, fresh=False):
 def power_action(config_path, name):
     cfg = json.loads(Path(config_path).read_text())
     m = next((m for m in cfg["machines"] if m["name"] == name), {})
-    if m.get("wake_via") and not m.get("power_via"):   # Wake-on-LAN (the Precision): no way to read its power state
+    if m.get("wake_via") and not m.get("power_via"):   # Wake-on-LAN (the GPU box): no way to read its power state
         ok, msg = _agent().wake(cfg, name)
         out = {"sent": True, "detail": msg} if ok else {"error": msg}
     else:
@@ -530,7 +530,7 @@ def update_view(d):
         short.append(f"updated {ago(last['finished'])}" if last.get("ok") else
                      f"update FAILED {ago(last['finished'])}")
     auto = d.get("auto") or {}
-    if auto.get("manual"):   # Arch/CachyOS (the Precision): nothing installs by itself
+    if auto.get("manual"):   # Arch/CachyOS (the GPU box): nothing installs by itself
         detail.append("no automatic updates here: they install when you press Update now")
     else:
         detail.append(f"auto security updates {'on' if auto.get('on') else 'OFF'}"

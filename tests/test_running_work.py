@@ -79,7 +79,7 @@ class RunningWorkTest(unittest.TestCase):
                          ["on the GPU: python3 (pid 100, 9000 MB)", "GPU 87% busy"])   # pid 100 listed once
 
     def test_remote_shell_jobs_count(self):
-        """precision-ssh runs commands under tailcat-cmd.service: a job there is a person's, on the GPU or not."""
+        """gpubox-ssh runs commands under tailcat-cmd.service: a job there is a person's, on the GPU or not."""
         shell = "/system.slice/tailcat-cmd.service"
         self.proc.add(400, ["python3", "widar.py"], shell, cpu=90)
         self.proc.add(401, ["python3", "gpu_test.py"], shell, cpu=3)

@@ -231,8 +231,8 @@ mod tests {
 
     #[test]
     fn gpu_line() {
-        assert_eq!(parse_gpu("NVIDIA GeForce GTX 1080 Ti, 3, 41, [N/A], 512, 11264").unwrap(),
-                   json!({"name": "NVIDIA GeForce GTX 1080 Ti", "use_pct": 3.0, "temp_c": 41.0, "power_w": null,
+        assert_eq!(parse_gpu("NVIDIA GeForce RTX 3060, 3, 41, [N/A], 512, 11264").unwrap(),
+                   json!({"name": "NVIDIA GeForce RTX 3060", "use_pct": 3.0, "temp_c": 41.0, "power_w": null,
                           "mem_used_mb": 512.0, "mem_total_mb": 11264.0}));
         assert!(parse_gpu("x, 1").is_err());
     }

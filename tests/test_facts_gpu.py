@@ -62,10 +62,10 @@ class GpuFactsTest(unittest.TestCase):
         rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         rx.bind(("127.0.0.1", 0))
         rx.settimeout(3)
-        cfg = {"wake": {"precision": {"mac": "AA-BB-CC-DD-EE-01", "broadcast": "127.0.0.1",
+        cfg = {"wake": {"gpubox": {"mac": "AA-BB-CC-DD-EE-01", "broadcast": "127.0.0.1",
                                       "port": rx.getsockname()[1]}}}
         try:
-            self.assertEqual(facts.wake(cfg, "precision"), {"sent": "precision", "mac": "aa:bb:cc:dd:ee:01"})
+            self.assertEqual(facts.wake(cfg, "gpubox"), {"sent": "gpubox", "mac": "aa:bb:cc:dd:ee:01"})
             pkt = rx.recv(200)
         finally:
             rx.close()
@@ -75,11 +75,11 @@ class GpuFactsTest(unittest.TestCase):
 
     def test_wake_add_lists_a_machine_and_keeps_the_rest(self):
         p = Path(self.tmp.name) / "facts.json"
-        p.write_text(json.dumps({"smart": [1], "wake": {"precision": {"mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255"}}}))
+        p.write_text(json.dumps({"smart": [1], "wake": {"gpubox": {"mac": "aa:bb:cc:dd:ee:01", "broadcast": "192.168.1.255"}}}))
         self.assertTrue(facts.wake_add(p, "office-pc", "AA-BB-CC-DD-EE-02", "192.168.1.255")["changed"])
         cfg = json.loads(p.read_text())
         self.assertEqual(cfg["smart"], [1])
-        self.assertEqual(cfg["wake"]["precision"]["mac"], "aa:bb:cc:dd:ee:01")
+        self.assertEqual(cfg["wake"]["gpubox"]["mac"], "aa:bb:cc:dd:ee:01")
         self.assertEqual(cfg["wake"]["office-pc"], {"mac": "aa:bb:cc:dd:ee:02", "broadcast": "192.168.1.255"})
         self.assertTrue((p.parent / "facts.json.before-wake-office-pc").exists())
         self.assertFalse(facts.wake_add(p, "office-pc", "aa:bb:cc:dd:ee:02", "192.168.1.255")["changed"])

@@ -6,7 +6,7 @@ What it shows, newest last:
 - long jobs starting and ending (from the Running now files, noted as the dashboard sees them change);
 - messages: the user's, the captain's (agent.py room say / worker.py room say), and local models' answers.
 
-"@supermicro ..." asks that machine's model and posts the answer. Claude and the other workers answer through the
+"@gpuserver ..." asks that machine's model and posts the answer. Claude and the other workers answer through the
 laptop (workers/room_agent.py keeps "agent.py room serve" open while it is on); a message to one of them while the
 laptop is off is answered when it is back. Messages live in data/room.db, the only file the dashboard writes besides
 hidden-problems.json; agent.db stays read-only here.
