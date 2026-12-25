@@ -734,12 +734,15 @@ def status_summary(config_path):
                          for s, m, w, d, _, _ in st["problems"] if s in ("critical", "warning")][:3]}
 
 
+NOT_ON_CARD = {"can't check SSH logins"}   # setup to do, with a long how-to: the notes table, not the card
+
+
 def planned_notes(con, names):
     """Info notes (planned states: off on demand, a drive off as planned) for machines on the page: they go on the
     machine's card instead of the notes table. machine -> [(what, detail)]"""
     out = {}
     for sev, machine, what, detail, *_ in overall_status(con)["problems"]:
-        if sev == "info" and machine in names:
+        if sev == "info" and machine in names and what not in NOT_ON_CARD:
             out.setdefault(machine, []).append((what, detail))
     return out
 
@@ -750,13 +753,16 @@ def plan_block(notes):
                    for w, d in notes if w != "on demand")
 
 
+APPROVABLE = (*__import__("changes").WHAT_PREFIX_LIST, "tailnet device key or name changed")
+
+
 def status_top(con, jobs, names=()):
     """The status banner (with Check again), open problems with Hide, and the hidden ones; on both pages. Info notes
     about machines in names are left out here: the machine cards show them (planned_notes)."""
 
     st = overall_status(con, jobs)
     state, title = st["state"], st["title"]
-    problems = [p for p in st["problems"] if p[0] != "info" or p[1] not in names]
+    problems = [p for p in st["problems"] if p[0] != "info" or p[1] not in names or p[2] in NOT_ON_CARD]
     crit, warn = st["critical"], st["warnings"]
     sc = st["server_check"]
     sub = (f"Daily server check {clock_text(sc)} ({ago(sc)})" if sc else "No server check yet") + \
@@ -772,7 +778,10 @@ def status_top(con, jobs, names=()):
         for sev, machine, what, detail, n, first in problems:
             since = (f"{esc(clock_text(first))} <span class='muted small'>({n} check{'s' if n > 1 else ''} in a row)</span>"
                      if first else "")
-            hide = (f'<span class="btns"><button data-hide="{esc(problem_key(machine, what))}" '
+            hide = (f'<span class="btns">'
+                    + (f'<button data-approve="{esc(machine)}" title="Approve what {esc(machine)} reports now; '
+                       f'anything new after this shows again">That was me</button>' if what in APPROVABLE else "")
+                    + f'<button data-hide="{esc(problem_key(machine, what))}" '
                     f'data-detail="{esc(json.dumps(detail))}">Hide</button></span>')
             body.append(f"<tr><td>{badge(sev)}</td><td>{esc(machine or '—')}</td><td>{esc(what)}"
                         + (f"<div class='muted small'>{esc(detail)}</div>" if detail else "")

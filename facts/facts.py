@@ -9,6 +9,8 @@ outside command has a timeout; a section that fails reports its error instead of
 temperatures, containers without the DNS check, backup logs) for the home dashboard's live tiles; plain `facts` prints everything.
 `facts security` prints only the security section (SSH logins from the journal, firewall counters), when facts.json
 turns it on: {"security": {"firewall": true}} (firewall needs install-relay-watch.sh).
+`facts changes` prints accounts, admin groups, SSH keys and logins, sshd settings, services, cron, ports and
+containers as short sorted strings, for the coordinator to compare with what the owner approved.
 `facts leftovers` prints sizes of things that pile up (Docker leftovers, old copies, logs) for the quarterly report.
 `facts disk scan` (the dashboard's Disks tab) prints what fills the drives and what its rules suggest cleaning;
 `facts disk clean ID...` cleans only suggestions from this machine's own last scan, after checking every rule again:
@@ -31,6 +33,8 @@ unplugged or switched off as "not connected" instead of an error.
 
 import base64
 import fcntl
+import grp
+import hashlib
 import io
 import json
 import os
@@ -359,7 +363,8 @@ SSH_FAIL = [
     re.compile(r"Disconnected from (?:invalid|authenticating) user (?P<user>\S*) (?P<ip>[0-9a-fA-F.:]+)"),
     re.compile(r"(?:Connection closed|Disconnected) by (?P<ip>[0-9a-fA-F.:]+) port \d+ \[preauth\]"),
 ]
-SSH_OK = re.compile(r"Accepted (?P<method>\S+) for (?P<user>\S+) from (?P<ip>[0-9a-fA-F.:]+)")
+SSH_OK = re.compile(r"Accepted (?P<method>\S+) for (?P<user>\S+) from (?P<ip>[0-9a-fA-F.:]+)"
+                    r"(?: port \d+)?(?: ssh2: (?P<key_type>\S+) (?P<fingerprint>SHA256:\S+))?")
 NFT_COUNTERS = ["/usr/sbin/nft", "-j", "list", "counters", "table", "inet", "agent_watch"]
 HISTORY = HERE / "security-history.json"
 
@@ -384,7 +389,10 @@ def ssh_logins(now, top=10):
         ts, pid = int(e.get("__REALTIME_TIMESTAMP", "0")) / 1e6, e.get("_PID", "")
         m = SSH_OK.search(msg)
         if m:
-            accepted.append({"ts": round(ts), "user": m["user"], "ip": m["ip"], "method": m["method"]})
+            a = {"ts": round(ts), "user": m["user"], "ip": m["ip"], "method": m["method"]}
+            if m["fingerprint"]:
+                a["key"] = f"{m['key_type']} {m['fingerprint']}"
+            accepted.append(a)
             fails.pop(pid, None)
             continue
         for pat in SSH_FAIL:
@@ -503,6 +511,184 @@ def app_scans(path=APP_SCANS):
     if not isinstance(raw, dict):
         return {"error": "not a scan result"}
     return raw
+
+
+# ---------- changes: what the owner approved vs. now (break-in signs) ----------
+
+def changes(passwd="/etc/passwd", group="/etc/group", now=None):
+    """The things whose change can mean a break-in (accounts, admin groups, SSH keys and logins, sshd settings,
+    services, cron, listening ports, containers), as sorted short strings: the coordinator compares them with what
+    the owner approved (coordinator/changes.py). Read-only; each category fails on its own, into "errors"."""
+    items, errors = {}, {}
+    now = time.time() if now is None else now
+
+    def collect(name, fn):
+        try:
+            values = fn()
+            items[name] = sorted(set(str(x)[:200] for x in values))[:300]
+        except Exception as e:
+            errors[name] = f"{type(e).__name__}: {e}"[:200]
+
+    accounts = []
+
+    def users():
+        rows = []
+        for line in Path(passwd).read_text(errors="replace").splitlines():
+            fields = line.split(":")
+            if len(fields) < 7:
+                continue
+            name, uid, home, shell = fields[0], int(fields[2]), fields[5], fields[6]
+            if uid == 0 or 1000 <= uid < 65534 or not shell.endswith(("nologin", "false")):
+                rows.append(f"{name} uid={uid} shell={shell}")
+                accounts.append((name, home))
+        return rows
+
+    collect("users", users)
+
+    def admin_groups():
+        wanted = {"sudo", "wheel", "adm", "docker", "systemd-journal", "lxd", "libvirt", "incus-admin"}
+        rows = []
+        for line in Path(group).read_text(errors="replace").splitlines():
+            fields = line.split(":")
+            if len(fields) >= 4 and fields[0] in wanted:
+                rows.extend(f"{fields[0]}: {member}" for member in fields[3].split(",") if member)
+        return rows
+
+    collect("admin_groups", admin_groups)
+
+    def ssh_keys():
+        rows = []
+        for name, home in accounts:
+            if not os.access(home, os.R_OK):
+                continue
+            for filename in ("authorized_keys", "authorized_keys2"):
+                path = Path(home) / ".ssh" / filename
+                try:
+                    lines = path.read_text(errors="replace").splitlines()
+                except OSError:
+                    continue
+                for number, line in enumerate(lines, 1):
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split()
+                    index = next((i for i, part in enumerate(parts) if re.fullmatch(r"(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-\S+|sk-\S+)", part)), None)
+                    try:
+                        if index is None or index + 1 >= len(parts):
+                            raise ValueError
+                        key_type, blob = parts[index], parts[index + 1]
+                        fingerprint = "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(blob, validate=True)).digest()).decode().rstrip("=")
+                        comment = " ".join(parts[index + 2:])[:40] or "-"
+                        forced = " (forced command)" if any("command=" in p for p in parts[:index]) else ""
+                        rows.append(f"{name}: {key_type} {fingerprint} {comment}{forced}")
+                    except Exception:
+                        rows.append(f"{name}: unreadable key line #{number}")
+        return rows
+
+    collect("ssh_keys", ssh_keys)
+
+    def file_hash(path):
+        try:
+            return f"{path} sha256={hashlib.sha256(Path(path).read_bytes()).hexdigest()[:12]}"
+        except OSError:
+            return f"{path} unreadable"
+
+    def ssh_config():
+        paths = ["/etc/ssh/sshd_config"] + sorted(str(p) for p in Path("/etc/ssh/sshd_config.d").glob("*"))
+        return [file_hash(path) for path in paths if Path(path).is_file() or path == "/etc/ssh/sshd_config"]
+
+    collect("ssh_config", ssh_config)
+
+    def services():
+        rows = []
+        code, so, _ = run(["systemctl", "list-unit-files", "--state=enabled", "--no-legend", "--no-pager", "--plain"])
+        if code == 0:
+            rows.extend(f"system: {line.split()[0]}" for line in so.splitlines() if line.split())
+        code, so, _ = run(["systemctl", "--user", "list-unit-files", "--state=enabled", "--no-legend", "--no-pager", "--plain"])
+        if code == 0:
+            rows.extend(f"user: {line.split()[0]}" for line in so.splitlines() if line.split())
+        return rows
+
+    collect("services", services)
+
+    def cron():
+        rows = [file_hash("/etc/crontab")]
+        for folder in ("/etc/cron.d", "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly"):
+            for path in sorted(Path(folder).iterdir()) if Path(folder).is_dir() else []:
+                if path.is_file():
+                    rows.append(file_hash(str(path)))
+        code, so, se = run(["crontab", "-l"])
+        if code != 127 and (code == 0 or "no crontab for" not in se.lower()):   # 127: no cron installed
+            if code != 0:
+                raise RuntimeError(se.strip()[:160] or f"crontab exited {code}")
+            for line in so.splitlines():
+                text = line.strip()
+                if not text or text.startswith("#"):
+                    continue
+                parts = text.split()
+                schedule = parts[0] if parts[0].startswith("@") else " ".join(parts[:5])
+                command = parts[1] if parts[0].startswith("@") else parts[5] if len(parts) > 5 else ""
+                rows.append(f"crontab: {schedule} {os.path.basename(command)} #{hashlib.sha256(text.encode()).hexdigest()[:8]}")
+        return rows
+
+    collect("cron", cron)
+
+    def ports():
+        code, so, se = run(["ss", "-Hltnu"])
+        if code != 0:
+            raise RuntimeError(se.strip()[:160] or f"ss exited {code}")
+        rows = []
+        for line in so.splitlines():
+            fields = line.split()
+            if len(fields) < 5 or fields[0] not in ("tcp", "udp"):
+                continue
+            addr = fields[4]
+            match = re.search(r":(\d+)$", addr)
+            if fields[0] == "udp" and match and int(match[1]) > 32767 and addr.rsplit(":", 1)[0] in ("0.0.0.0", "[::]", "*"):
+                continue
+            rows.append(f"{fields[0]} {addr}")
+        return rows
+
+    collect("ports", ports)
+
+    def containers():
+        code, so, se = run(["docker", "ps", "-a", "--format", "{{.Names}}\t{{.Image}}"])
+        if code == 127:
+            return []   # no Docker on this machine
+        if code != 0:
+            raise RuntimeError(se.strip()[:160] or f"docker exited {code}")
+        rows = []
+        for line in so.splitlines():
+            name, _, image = line.partition("\t")
+            repo = image.split("@", 1)[0]
+            if "/" in repo and ":" in repo.rsplit("/", 1)[-1]:
+                repo = repo.rsplit(":", 1)[0]
+            elif "/" not in repo and ":" in repo:
+                repo = repo.rsplit(":", 1)[0]
+            rows.append(f"{name} ({repo})")
+        return rows
+
+    collect("containers", containers)
+
+    def logins():
+        allowed = os.geteuid() == 0
+        if not allowed:
+            for gid in os.getgroups():
+                for name in ("systemd-journal", "adm", "wheel"):
+                    try:
+                        if grp.getgrnam(name).gr_gid == gid:
+                            allowed = True
+                    except KeyError:
+                        pass
+        if not allowed:
+            import pwd
+            user = pwd.getpwuid(os.getuid()).pw_name
+            raise PermissionError("can't read the SSH log: add this account to systemd-journal (sudo usermod -aG systemd-journal " + user + ")")
+        data = ssh_logins(now)
+        return [f"{entry['user']} from {entry['ip']} with {entry.get('key', entry['method'])}" for entry in data["accepted"]]
+
+    collect("logins", logins)
+    return {"items": items, "errors": errors}
 
 
 # ---------- GPU machines: Ollama, its token counter, the GPU ----------
@@ -1462,6 +1648,11 @@ def main():
         facts = {"collected_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                  "security": security(cfg) if "security" in cfg else {"error": "security is off in facts.json"}}
         json.dump(facts, sys.stdout, separators=(",", ":"))
+        sys.stdout.write("\n")
+        return
+    if words[:1] == ["changes"]:
+        json.dump({"collected_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "changes": section(changes)}, sys.stdout,
+                  separators=(",", ":"))
         sys.stdout.write("\n")
         return
     if words[:1] == ["app-scans"]:

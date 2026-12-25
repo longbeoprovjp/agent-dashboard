@@ -58,7 +58,7 @@ import dash_disks  # noqa: E402
 from dash_board import board_feed, board_page, pulse_strip  # noqa: E402
 from dash_live import (  # noqa: E402
     ai_numbers, calendar_summary, check_running, machine_tile, machines_summary, power_action, power_state, room_con,
-    room_mod, room_workers, security_history, security_summary, start_check, updates_action, updates_status,
+    approve_changes, room_mod, room_workers, security_history, security_summary, start_check, updates_action, updates_status,
     updates_summary,
 )
 from dash_pages import (  # noqa: E402
@@ -264,7 +264,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, json.dumps(out), "application/json")
         if path in ("/login", "/logout"):
             return self.login_post(path, host, origin)
-        if path not in ("/api/updates", "/api/check", "/api/hide", "/api/power", "/api/room", "/api/settings", "/api/disk"):
+        if path not in ("/api/updates", "/api/check", "/api/hide", "/api/power", "/api/room", "/api/settings", "/api/disk",
+                        "/api/changes"):
             return self.send(404, json.dumps({"error": "not found"}), "application/json")
         if host not in self.server.hosts or origin not in (f"http://{host}", f"https://{host}") or \
                 self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
@@ -284,6 +285,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, json.dumps({"error": "bad request"}), "application/json")
         if path == "/api/check":
             return self.send(200, json.dumps(start_check()), "application/json")
+        if path == "/api/changes":
+            name = str(req.get("machine", ""))[:40]
+            out = approve_changes(name)
+            sys.stderr.write(f"{self.address_string()} approved changes on {name!r}: {'error' if 'error' in out else 'ok'}\n")
+            return self.send(200, json.dumps(out), "application/json")
         if path == "/api/settings":
             code, out = settings_mod.handle(self.server.config_path, req)
             sys.stderr.write(f"{self.address_string()} settings {str(req.get('what'))[:20]} "

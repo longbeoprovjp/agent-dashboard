@@ -1068,6 +1068,68 @@ def app_security_report(cfg):
         raise
 
 
+CHANGES = DATA / "changes.json"
+TAILSCALE_OAUTH = Path.home() / ".config" / "agent-dashboard" / "tailscale-oauth.json"   # optional, read-only client
+
+
+def change_findings(cfg, rec):
+    """The break-in check (changes.py): every machine that answers reports its accounts, keys, logins, services...
+    (facts.py "changes"), the tailnet its devices; anything new since the owner approved is a finding. Machines that
+    are switched off or kept out of the lab (tailcat) are skipped: the daily check reports machines that are down."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))   # python3 -I leaves the script's folder out
+    import changes
+    out = []
+
+    def one(m):
+        st = start()
+        try:
+            return m, st, collect(m, cfg, word="changes", timeout=90).get("changes") or {}, None
+        except Exception as e:
+            return m, st, None, f"{type(e).__name__}: {e}"
+
+    machines = [m for m in cfg["machines"] if not m.get("tailcat")]
+    with cf.ThreadPoolExecutor(max_workers=4) as pool:
+        for m, st, rep, err in pool.map(one, machines):
+            if err is None and "error" in rep:
+                err = rep["error"]
+            rec.step("collect", m["name"], err is None, st, input="changes",
+                     output=err or {k: len(v) for k, v in (rep.get("items") or {}).items()})
+            if err is None:
+                out += changes.compare(CHANGES, m["name"], rep)
+    st = start()
+    tn = changes.read_tailnet(TAILSCALE_OAUTH)
+    rec.step("collect", "tailnet", not tn.get("errors"), st, input=f"devices ({tn.get('source')})",
+             output=tn.get("errors") or {"devices": len((tn.get("items") or {}).get("devices", []))})
+    if tn.get("errors"):
+        out.append({"severity": "warning", "machine": "tailnet", "what": "can't read the tailnet's devices",
+                    "detail": tn["errors"].get("devices")})
+    out += changes.compare(CHANGES, "tailnet", tn)
+    return out
+
+
+def post_new_changes(rec, findings):
+    """One Room message when a change finding is new or lists something new (not again every 15 minutes)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))   # python3 -I leaves the script's folder out
+    import changes
+    import room
+    mine = [f for f in findings if f["what"] in changes.WHAT_PREFIX_LIST or f["what"] == "tailnet device key or name changed"]
+    if not mine:
+        return
+    prev = rec.db.execute("SELECT MAX(id) FROM runs WHERE job = 'security-check' AND status = 'done' AND id < ?",
+                          (rec.run_id,)).fetchone()[0]
+    before = set(rec.db.execute("SELECT machine, what, detail FROM findings WHERE run_id = ?", (prev,))) if prev else set()
+    new = [f for f in mine if (f["machine"], f["what"], f["detail"]) not in before]
+    if not new:
+        return
+    text = "Break-in check: something changed since you approved it.\n" + "\n".join(
+        f"• {f['machine']}: {f['what']} ({f['detail']})" for f in new) + \
+        "\nIf it was you, press \"That was me\" on the dashboard. If not, leave the machine as it is and look into it (or ask in the Room) first."
+    try:
+        room.post(room.connect(DATA / "room.db"), "security-check", text[:3900])
+    except Exception as e:
+        rec.step("note", None, False, start(), output=f"room post failed: {type(e).__name__}: {e}")
+
+
 def security_check(cfg):
     rec = Recorder("security-check")
     try:
@@ -1087,10 +1149,13 @@ def security_check(cfg):
                 rec.step("collect", m["name"], err is None, st, input="security", output=err or f)
         st = start()
         findings = security_rules(facts, cfg)
+        rec.step("rules", None, True, st, output=findings)
+        findings += change_findings(cfg, rec)
+        findings.sort(key=lambda x: (SEVERITY_ORDER[x["severity"]], x["machine"] or "", x["what"]))
         for f in findings:
             rec.finding(f)
-        rec.step("rules", None, True, st, output=findings)
         alert_changes(cfg, rec, "security-check", findings)
+        post_new_changes(rec, findings)
         crit = sum(1 for f in findings if f["severity"] == "critical")
         warn = sum(1 for f in findings if f["severity"] == "warning")
         summary = "all good" if not crit and not warn else f"{crit} critical, {warn} warning"

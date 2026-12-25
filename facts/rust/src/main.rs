@@ -14,6 +14,7 @@
 //!   agent-facts wake-add NAME MAC BROADCAST   adds one there (the only write; a machine joining with Wake-on-LAN)
 //!   agent-facts power NAME status|on|soft   IPMI for a machine in facts.json's "ipmi"
 //!   agent-facts disk scan|clean|restore|empty ...   the Disks tab: runs facts.py's disk words (needs python3)
+//!   agent-facts changes   the break-in check's list (accounts, keys, logins, services...): runs facts.py changes
 //!
 //! The words come from SSH_ORIGINAL_COMMAND when set (a forced-command SSH key), else from the arguments.
 //! Settings: facts.json next to the binary, the same file facts.py reads.
@@ -73,12 +74,14 @@ fn main() {
     if word(0) == "power" {
         return print(&power::power(&cfg, word(1), word(2)));
     }
-    if word(0) == "disk" {
+    if word(0) == "disk" || word(0) == "changes" {
         // The Disks tab's scan and clean-up run facts.py's disk_* (next to this binary), so the rules about what may
-        // be deleted exist once, not in two languages that could drift apart.
+        // be deleted exist once, not in two languages that could drift apart. The break-in check's "changes" word
+        // (accounts, keys, logins, services...) is the same: one copy of the rules, in facts.py.
+        let key = if word(0) == "disk" { "disk" } else { "changes" };
         let py = dir.join("facts.py");
         if !py.is_file() {
-            return print(&json!({"disk": {"error": "facts.py isn't next to agent-facts (install-facts.sh puts it there)"}}));
+            return print(&json!({key: {"error": "facts.py isn't next to agent-facts (install-facts.sh puts it there)"}}));
         }
         let ran = std::process::Command::new("/usr/bin/python3")
             .arg("-I")
@@ -87,7 +90,7 @@ fn main() {
             .env_remove("SSH_ORIGINAL_COMMAND")
             .status();
         if !matches!(ran, Ok(ref s) if s.success()) {
-            return print(&json!({"disk": {"error": "python3 couldn't run facts.py disk"}}));
+            return print(&json!({key: {"error": format!("python3 couldn't run facts.py {key}")}}));
         }
         return;
     }

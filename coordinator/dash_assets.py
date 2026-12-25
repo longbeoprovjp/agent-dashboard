@@ -636,6 +636,16 @@ APP_JS = """(function () {
       });
     });
   }
+  document.querySelectorAll("[data-approve]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      b.disabled = true;
+      post("/api/changes", { machine: b.dataset.approve }).then(function (d) {
+        if (d.error) { b.textContent = d.error; return; }
+        b.textContent = "Approved, checking again…";
+        setTimeout(function () { location.reload(); }, 30000);
+      });
+    });
+  });
   document.querySelectorAll("[data-hide], [data-unhide]").forEach(function (b) {
     b.addEventListener("click", function () {
       b.disabled = true;

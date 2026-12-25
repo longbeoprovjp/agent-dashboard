@@ -662,6 +662,19 @@ def check_running():
     return p.stdout.strip() in ("activating", "active", "reloading")
 
 
+SECURITY_UNIT = "agent-security-check.service"
+
+
+def approve_changes(machine):
+    """"That was me" on a break-in check finding: what the machine reports now becomes the approved list
+    (changes.py), then the security check runs again so the finding clears (about half a minute)."""
+    import changes
+    out = changes.approve(DATA / "changes.json", machine)
+    if "error" not in out:
+        subprocess.run(["systemctl", "--user", "start", "--no-block", SECURITY_UNIT], capture_output=True, timeout=10)
+    return out
+
+
 def start_check():
     """Runs the daily server check now, through its own systemd unit (so only one runs at a time)."""
     if check_running():
