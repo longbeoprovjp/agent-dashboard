@@ -12,7 +12,7 @@ from dash_base import (
     ago, badge, clock_text, DATA, db, duration, esc, icon, LATE_HOURS, ms_text, page, parse, pretty, run_state,
     summary_badge, switch, when, choice,
 )
-from dash_live import backup_rows, dash, machine_tile, machines_summary, short_os
+from dash_live import backup_rows, dash, live_update_clear, machine_tile, machines_summary, short_os
 
 
 def chart(con, days=30):
@@ -701,6 +701,12 @@ def overall_status(con, jobs=None):
         if rid is not None:
             if job == "server-check":
                 server_check = con.execute("SELECT started FROM runs WHERE id = ?", (rid,)).fetchone()[0]
+                try:   # updated since the check: its "updates waiting" is out of date once a live read says so
+                    since = parse(server_check).timestamp()
+                    probs = [p for p in probs if not (p[1] and p[2].endswith(("security update(s) waiting",
+                             "updates waiting")) and live_update_clear(p[1], since))]
+                except (TypeError, ValueError, AttributeError):
+                    pass
             problems += probs
     problems.sort(key=lambda p: SEVERITY_RANK.get(p[0], 3))
     hid = hidden_problems()

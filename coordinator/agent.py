@@ -915,7 +915,64 @@ def backup_report(cfg):
     import room
     if report_on(cfg, "backup-report"):
         room.post(room.connect(DATA / "room.db"), "backup-report", text)
+    try:
+        weekly_digest(cfg, summary)
+    except Exception as e:   # the digest must never break the backup report
+        sys.stderr.write(f"weekly digest not sent: {e}\n")
     return run_id, head, path
+
+
+def digest_text(cfg, facts, check_summary, drives):
+    """The Sunday digest for the phone: backups, drives, problems, machines, space, updates; one line each."""
+    _, bad = backup_lines(facts)
+    lines = []
+    logs = [(m, b) for m, f in facts.items() if isinstance(f, dict)
+            for b in (f.get("backups") if isinstance(f.get("backups"), list) else []) if isinstance(b, dict)]
+    def b_bad(b):
+        return b.get("error") or b.get("failed") or (" installed" not in (b.get("last_line") or "")
+                                                      and (b.get("age_hours") or 0) > b.get("max_age_hours", 192))
+    worse = [f"{b.get('name', '?')} ({m})" for m, b in logs if b_bad(b)]
+    lines.append(f"⚠️ Backups: {len(worse)} of {len(logs)} need a look: " + ", ".join(worse) if worse
+                 else f"✅ Backups: all {len(logs)} ok")
+    if drives is None:
+        lines.append("❔ Drives: health not read this week")
+    else:
+        sick = drive_rules(drives)
+        lines.append(f"⚠️ Drives: " + "; ".join(f"{d['what']} ({d['machine']})" for d in sick) if sick
+                     else f"✅ Drives: all {len(drives)} healthy")
+    lines.append("✅ No open problems" if check_summary == "all good" else f"⚠️ Problems: {check_summary} (dashboard)")
+    up = [n for n, f in facts.items() if isinstance(f, dict) and "error" not in f and f.get("power") not in ("off", "changing")]
+    rest = [n for n in facts if n not in up]
+    lines.append(f"🖥 Up: {', '.join(up) or 'none'}" + (f"; off or asleep: {', '.join(rest)}" if rest else ""))
+    disks = [(d.get("used_pct") or 0, n, d.get("mount")) for n, f in facts.items() if isinstance(f, dict)
+             for d in (f.get("disks") or []) if isinstance(d, dict)]
+    if disks:
+        full = sorted(disks, reverse=True)
+        tight = [f"{n} {m} {p:.0f}%" for p, n, m in full if p >= 80]
+        lines.append("⚠️ Space getting tight: " + ", ".join(tight) if tight
+                     else f"💾 Space: fine (fullest is {full[0][1]} {full[0][2]} at {full[0][0]:.0f}%)")
+    waiting = {n: (f.get("updates") or {}).get("upgradable") or 0 for n, f in facts.items()
+               if isinstance(f, dict) and isinstance(f.get("updates"), dict)}
+    waiting = {n: c for n, c in waiting.items() if c}
+    lines.append("🔄 Updates waiting: " + ", ".join(f"{n} {c}" for n, c in waiting.items()) if waiting
+                 else "🔄 System updates: all up to date")
+    title = "Home lab this week: " + ("something needs a look" if bad or worse or check_summary != "all good"
+                                       else "all good")
+    return title, "\n".join(lines)
+
+
+def weekly_digest(cfg, check_summary):
+    """After the Sunday backup report: one friendly phone message (Telegram), unless "reports" turns "digest" off."""
+    if not report_on(cfg, "digest") or not channels(cfg.get("alerts") or {}):
+        return None
+    try:
+        import beszel
+        drives = beszel.drives(cfg)
+    except Exception:
+        drives = None
+    title, body = digest_text(cfg, LAST_FACTS, check_summary, drives)
+    deliver(cfg.get("alerts") or {}, [(title, body, False, "🏠")], click=(cfg.get("alerts") or {}).get("dashboard_url"))
+    return title
 
 
 def leftover_report(cfg):

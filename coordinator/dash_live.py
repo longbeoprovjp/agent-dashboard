@@ -574,8 +574,18 @@ def updates_status(config_path, name, fresh=False):
         view = {"text": "switched off", "state": "info", "detail": "updates run when it's on", "busy": False, "off": True}
     if not view["busy"]:   # keep polling fresh while something is happening
         with _updates_lock:
-            _updates[name] = (time.monotonic(), view)
+            _updates[name] = (time.monotonic(), view, time.time())   # wall time: compared with the daily check's
     return view
+
+
+def live_update_clear(name, since):
+    """True when a live update status read after `since` (epoch seconds) found nothing waiting on `name`: the daily
+    check's "updates waiting" finding for it is out of date (the person updated it since)."""
+    with _updates_lock:
+        hit = _updates.get(name)
+    if not hit or len(hit) < 3 or hit[2] <= since:
+        return False
+    return hit[1].get("upgradable") == 0 and not hit[1].get("busy")
 
 
 SUMMARY_SECONDS = 300
